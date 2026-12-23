@@ -162,7 +162,8 @@ def read_argparse(
     """Read every argparse parser node, including root, admin and lifecycle.
 
     ``program`` overrides ``parser.prog`` when the latter has an unstable path.
-    Parent options are included on every executable descendant. Aliases in a
+    Parent options are included on every executable descendant, once where a
+    descendant defines one again (its definition holds). Aliases in a
     subparser's choices are each included as an invocable command name.
     """
     executable = program or parser.prog
@@ -173,7 +174,9 @@ def read_argparse(
         parts: tuple[str, ...],
         inherited: list[dict[str, Any]],
     ) -> None:
-        options = inherited + _argparse_options(current)
+        own = _argparse_options(current)
+        defined = {option["name"] for option in own}
+        options = [o for o in inherited if o["name"] not in defined] + own
         commands.append(
             {
                 "name": " ".join(parts) if parts else executable,
@@ -350,7 +353,7 @@ class _StableDefault:
         if isinstance(value, enum.Enum):
             return f"{type(value).__module__}.{type(value).__qualname__}.{value.name}"
         if isinstance(value, type):
-            return f"{value.__module__}.{value.__qualname__}"
+            return f"{_module(value)}.{value.__qualname__}"
         if isinstance(value, dict):
             entries = sorted(
                 (repr(_StableDefault(key)), repr(_StableDefault(item)))
@@ -370,7 +373,15 @@ class _StableDefault:
                 elements += ","
             return opening + elements + closing
         kind = type(value)
-        return f"<{kind.__module__}.{kind.__qualname__}>"
+        return f"<{_module(kind)}.{kind.__qualname__}>"
+
+
+def _module(kind: type) -> str:
+    """Return a class's module, the same on every Python version.
+
+    Python 3.13 alone keeps the classes of ``pathlib`` in ``pathlib._local``.
+    """
+    return "pathlib" if kind.__module__ == "pathlib._local" else kind.__module__
 
 
 def _annotation(value: Any) -> str:
@@ -408,7 +419,7 @@ def _annotation(value: Any) -> str:
         )
         return f"{name}[{', '.join(_annotation(item) for item in args)}]"
     if isinstance(value, type) and origin is None:
-        module = value.__module__
+        module = _module(value)
         prefix = "" if module in ("builtins", "typing") else f"{module}."
         return prefix + value.__qualname__
     return repr(value).removeprefix("typing.")
@@ -452,19 +463,41 @@ def _signature(value: Any) -> str:
     return f"class {rendered}" if inspect.isclass(value) else rendered
 
 
-def read_library(package: Any, project: str) -> dict[str, Any]:
-    """Snapshot exactly a top-level package's ``__all__`` and its signatures.
+def read_library(
+    package: Any, project: str, *, modules: Sequence[Any] = ()
+) -> dict[str, Any]:
+    """Snapshot a package's public API: its ``__all__`` and its public modules'.
+
+    ``modules`` are the imported submodules the project names public (AGI-7.1);
+    each has an ``__all__`` of its own.
 
     Classes have ``class (constructor signature)``; non-callable constants have
     ``constant: module.Type``. This avoids reading possibly secret constant
     values and distinguishes both from a function's callable signature.
     """
-    names = list(package.__all__)
+    library: dict[str, Any] = {
+        "schema": f"{project}-library/1",
+        "exports": _exports(package),
+    }
+    if modules:
+        named = sorted(modules, key=lambda module: str(module.__name__))
+        prefix = f"{package.__name__}."
+        if not all(module.__name__.startswith(prefix) for module in named):
+            raise ValueError(f"A public module is no submodule of {package.__name__}")
+        library["modules"] = [
+            {"name": module.__name__, "exports": _exports(module)} for module in named
+        ]
+    return library
+
+
+def _exports(module: Any) -> list[dict[str, str]]:
+    """Each name of a module's ``__all__`` with its signature, sorted."""
+    names = list(module.__all__)
     if len(names) != len(set(names)):
         raise ValueError("Duplicate public name in __all__")
     exports = []
     for name in sorted(names):
-        value = getattr(package, name)
+        value = getattr(module, name)
         if get_origin(value) in (Union, types.UnionType):
             signature = "constant: typing.Union"  # one class since Python 3.14
         elif callable(value):
@@ -473,7 +506,7 @@ def read_library(package: Any, project: str) -> dict[str, Any]:
             kind = type(value)
             signature = f"constant: {kind.__module__}.{kind.__qualname__}"
         exports.append({"name": name, "signature": signature})
-    return {"schema": f"{project}-library/1", "exports": exports}
+    return exports
 
 
 COMMAND_TIMEOUT = 60.0
@@ -514,10 +547,11 @@ def read_catalog(
     """Assemble complete ``catalog.json`` from a tool's public JSON commands.
 
     Discover operation names through ``commands list`` first. Try the full
-    schema only if the tool supports it; when its stdout exceeds DOC-1.7,
-    fetch each operation with ``--command '<group> <verb>'`` instead. Preserve
-    every original operation field (including extensions), and reject missing
-    or mismatched operations rather than committing a partial catalog.
+    schema only if the tool supports it; when its stdout exceeds DOC-1.7 or
+    it is one page of more (``page.truncated``), fetch each operation with
+    ``--command '<group> <verb>'`` instead. Preserve every
+    original operation field (including extensions), and reject missing or
+    mismatched operations rather than committing a partial catalog.
     ``executable`` may contain interpreter/module arguments (e.g. ``python -m
     package``). ``run`` is injectable for offline tests; the default uses
     ``subprocess.run`` and propagates command failures.
@@ -532,11 +566,14 @@ def read_catalog(
         stdout = run([*prefix, "commands", "schema", "--json"])
         if len(stdout) <= max_result_chars:
             catalog = _catalog_document(stdout)
+            if (catalog.pop("page", None) or {}).get("truncated"):
+                catalog = None
     if catalog is None:
         for name in names:
             response = _catalog_document(
                 run([*prefix, "commands", "schema", "--command", name, "--json"])
             )
+            response.pop("page", None)
             operations = response["commands"]
             if len(operations) != 1 or operations[0].get("name") != name:
                 raise ValueError(f"Expected exactly the requested operation: {name}")
