@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from asgi_client import CLIENTS, NEW, OLD, SERVICE, TOOL, App, ask, layer_of
 
-from tuga import Layer, caller
+from tuga import Layer, RateLimiter, caller
 
 
 def _reason(answer: tuple[int, dict[str, str], dict[str, Any]]) -> tuple[int, str, str]:
@@ -224,6 +224,17 @@ def test_without_a_front_an_ipv6_network_of_64_bits_is_a_client() -> None:
     names = [caller(scope).client.name for scope in app.scopes]
     assert names == ["2001:db8:1:2::/64", "2001:db8:1:3::/64"]
     assert app.scopes[0]["client"][0] == "2001:db8:1:2::1"
+
+
+def test_a_servers_own_limit_counts_the_layers_client() -> None:
+    app = App()
+    layer = layer_of(app)
+    for address in ("2001:db8:1:2::1", "2001:db8:1:2:ffff::9", "2001:db8:1:3::1"):
+        ask(layer, address=address)
+    plans = RateLimiter(1, 600)
+    waits = [plans.wait(caller(scope).client) for scope in app.scopes]
+    assert (waits[0], waits[2]) == (0, 0)
+    assert 599 <= waits[1] <= 600
 
 
 def test_an_ipv4_address_an_ipv6_socket_gives_counts_as_itself() -> None:

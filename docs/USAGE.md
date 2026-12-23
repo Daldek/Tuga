@@ -98,6 +98,26 @@ with slot:  # gives the place back if the job does not start
 
 The job holds the slot: one that nothing refers to any more is given back.
 
+`request_limit` counts every request but `/health`. A server that also limits some of them
+apart, such as its plans, keeps a `RateLimiter` for them for its whole life:
+
+```python
+from tuga import RateLimiter, caller, problem
+
+plans = RateLimiter(20, 600)  # of one client in any 600 s
+
+wait = plans.wait(caller(scope).client)  # counts this one; 0, or the seconds to wait
+if wait:
+    refused = problem(
+        scope, "rate_limited", "Too many plans",
+        reason="plan_limit", headers={"Retry-After": str(wait)},
+    )
+```
+
+It knows a client by what it is given: `caller(scope).client` is the one the layer counts,
+a key, an IPv4 address or an IPv6 /64 network. At most 20 000 clients are in memory
+(`most`); beyond them the one seen last longest ago is forgotten.
+
 An answer of `problem` is English, or Polish for `Accept-Language: pl`: give its
 `message` and `hint` as `{"en": …, "pl": …}`.
 

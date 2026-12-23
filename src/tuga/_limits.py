@@ -23,8 +23,11 @@ def _count(name: str, limit: int) -> int:
 class RateLimiter:
     """At most ``limit`` requests of a client in any ``window`` seconds.
 
-    Kept in memory only; a client without a request in the window is forgotten, and
-    beyond ``most`` clients the one whose last request is the oldest.
+    `Layer` has one for all requests; a server with a limit of its own for some of
+    them makes another. Its clients are in memory only: one without a request in the
+    window is forgotten, and beyond ``most`` clients (20 000) the one whose last request
+    is the oldest. `wait` returns at once and may be called from an event loop and from
+    threads at one time.
 
     Parameters
     ----------
@@ -36,6 +39,12 @@ class RateLimiter:
         A clock that never goes back, in seconds.
     most : int, optional
         Clients kept at one time.
+
+    Raises
+    ------
+    ValueError
+        When a limit is no positive whole number, or the window no positive, finite
+        time.
     """
 
     def __init__(
@@ -50,7 +59,7 @@ class RateLimiter:
             raise ValueError("request_window must be a positive, finite time")
         self.window = window
         self._clock = clock
-        self._most = most
+        self._most = _count("most", most)
         self._times: OrderedDict[Hashable, deque[float]] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -58,6 +67,18 @@ class RateLimiter:
         """Count a request; return 0, or the seconds to wait when it is over the limit.
 
         A refused request is not counted, so a client that waits is served.
+
+        Parameters
+        ----------
+        client : Hashable
+            Whose request it is. Behind a `Layer` that is ``caller(scope).client``,
+            which counts an IPv6 /64 network as one client.
+
+        Returns
+        -------
+        int
+            0 when the request may pass, else the whole seconds for ``Retry-After``,
+            at least 1.
         """
         with self._lock:
             now = self._clock()
