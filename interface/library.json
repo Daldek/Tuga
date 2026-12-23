@@ -69,5 +69,44 @@
       "signature": "(services: collections.abc.Iterable[tuga._server.Service], *, release_set: str | None = None, flows: collections.abc.Sequence[str] | None = None) -> dict[str, Any]"
     }
   ],
+  "modules": [
+    {
+      "exports": [
+        {
+          "name": "Address",
+          "signature": "class (service: str, tool: str, url: str)"
+        },
+        {
+          "name": "Answer",
+          "signature": "class (status: int, headers: tuple[tuple[bytes, bytes], ...], body: bytes)"
+        },
+        {
+          "name": "ServiceClient",
+          "signature": "class (service: str, address: tuga._services.Address | None, *, key: str | None = None, timeout: float = 30, connect_timeout: float = 5, idle_timeout: float = 60, max_connections: int = 100, transport: httpx.AsyncBaseTransport | None = None)"
+        },
+        {
+          "name": "SourceUnavailable",
+          "signature": "class (service: str, reason: str, what: str)"
+        },
+        {
+          "name": "StreamedAnswer",
+          "signature": "class (status: int, headers: tuple[tuple[bytes, bytes], ...], _service: str, _stream: httpx.AsyncByteStream, _idle: float)"
+        },
+        {
+          "name": "connect",
+          "signature": "(service: str, *, caller: str, environ: collections.abc.Mapping[str, str] | None = None, directory: pathlib.Path | None = None, timeout: float = 30, connect_timeout: float = 5, idle_timeout: float = 60, max_connections: int = 100, record: pathlib.Path | None = None) -> tuga.client.ServiceClient"
+        },
+        {
+          "name": "replay",
+          "signature": "(service: str, path: pathlib.Path) -> tuga.client.ServiceClient"
+        },
+        {
+          "name": "services",
+          "signature": "(*, environ: collections.abc.Mapping[str, str] | None = None, directory: pathlib.Path | None = None) -> dict[str, tuga._services.Address]"
+        }
+      ],
+      "name": "tuga.client"
+    }
+  ],
   "schema": "tuga-library/1"
 }

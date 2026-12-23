@@ -14,7 +14,7 @@ command line, no server and no settings of its own.
 |---|---|---|
 | `tuga` | the layer around an ASGI app: clients' keys, the run key, limits, the trusted proxy, `/health`, `nogat-server/1`, error documents | here |
 | `tuga` | the cache of providers' answers | not yet |
-| `tuga.client` | the client with which a front or a tool calls a tool's server | not yet |
+| `tuga.client` | the client with which a front or a tool calls a tool's server; needs the extra `client` | here |
 | `tuga.testing` | the conformance suite a server runs against itself | not yet |
 
 The rules these parts carry out are the standard's:
@@ -127,6 +127,68 @@ A front gives `front_health` instead: from the name of the host asked for it ret
 `Health()`, or `Health("unreachable", retry_after=60)`, from its last refresh. It then
 answers `/api/v1/server` itself, with `server_document` and one `Service` for each
 service of the deployment.
+
+## Calling a service
+
+Install `tuga[client]`. A caller names the service, not its address:
+
+```python
+from tuga.client import SourceUnavailable, connect
+
+async with connect("hydrolog", caller="obserwator") as hydrolog:
+    answer = await hydrolog.request("GET", "precip/idf?duration=60")
+    answer.status, answer.header("etag"), answer.json()
+```
+
+| What | From |
+|---|---|
+| address | `[nogat.services.hydrolog]` (`tool`, `url`) of `nogat.toml`: the file `NOGAT_CONFIG` names, else `<config>/nogat/nogat.toml` |
+| key | the last line naming the caller in `keys/<tool>-front.key`, else in the file `<TOOL>_FRONT_KEY_FILE` names; without a file no key is sent |
+
+`connect` raises `TugaError` for settings or a key file that cannot be used. Keep one
+client for a server's life, in its event loop, and close it at the end.
+
+- A path is below `/api/v1/`; one that starts with a slash is below the service's
+  address. It is sent as written; one with a `.` or `..` segment raises `ValueError`.
+- Any answer of the service is returned as it came, a problem document too. Nothing is
+  retried, decompressed or redirected.
+- `SourceUnavailable` is raised when the service is missing from the table
+  (`service_not_configured`), cannot be reached or breaks off (`connection_failed`) or
+  is late (`timeout`). Never compute the answer locally instead. As an answer of your
+  own server:
+
+  ```python
+  except SourceUnavailable as error:
+      reason = error.details["reason"]
+      refused = problem(scope, error.code, error.message, reason=reason, details=error.details)
+  ```
+
+| Limit | Default | Of |
+|---|---|---|
+| `connect_timeout` | 5 s | the connection |
+| `timeout` | 30 s | `request`: the whole answer; `stream`: its status and headers, once the body is sent |
+| `idle_timeout` | 60 s | a streamed body without a byte; an event stream has none |
+| `max_connections` | 100 | connections at one time; an open stream holds one |
+
+A front passes bodies on unbuffered with `stream`:
+
+```python
+async with service.stream("POST", path, headers=allowed, content=body) as answer:
+    async for chunk in answer.chunks():
+        ...
+```
+
+The service gets the headers you give, the key and what HTTP needs, nothing more; an
+`Authorization` you pass is replaced or dropped. Headers of the connection are left out
+of the answer.
+
+### Recorded answers in a caller's tests
+
+`connect(…, record=Path("tests/fixtures/hydrolog.json"))` writes every whole answer into
+the file: the request's method, path and body, never its headers or the key.
+`replay("hydrolog", path)` gives the same client without settings, a key or a network;
+a request the file lacks raises `LookupError`. Record again when the service's version
+moves, and read the file before committing it.
 
 ## Schemas
 
