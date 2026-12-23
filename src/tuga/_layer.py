@@ -23,7 +23,13 @@ from tuga._asgi import (
 from tuga._keys import Client, ClientKeys
 from tuga._limits import JobLimiter, JobSlot, RateLimiter
 from tuga._problems import Problem, problem
-from tuga._proxy import TrustedProxies, forwarded_prefix, forwarded_scheme, peer_of
+from tuga._proxy import (
+    TrustedProxies,
+    counted_as,
+    forwarded_prefix,
+    forwarded_scheme,
+    peer_of,
+)
 from tuga._server import (
     Check,
     Health,
@@ -72,8 +78,8 @@ class Caller:
     Attributes
     ----------
     client : Client
-        The client: the name of its key, or without a key file its address, which no
-        log holds (DEV-12.5).
+        The client: the name of its key, or without a key file its IPv4 address or
+        its IPv6 /64 network, which no log holds (DEV-12.5).
     """
 
     client: Client
@@ -311,9 +317,9 @@ class Layer:
             peer = peer_of(scope)
             believed = self._proxies.trusts(peer)
             address = self._proxies.client(peer, scope)
-            client = Client(str(address))
+            client = Client(counted_as(address))
             if address != peer:
-                passed["client"] = (client.name, 0)
+                passed["client"] = (str(address), 0)
         else:
             found = self._client(self._clients, scope)
             if isinstance(found, Problem):

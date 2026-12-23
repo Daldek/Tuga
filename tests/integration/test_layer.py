@@ -164,6 +164,31 @@ def test_without_a_front_each_address_is_a_client() -> None:
     assert asked == [200, 429, 200]
 
 
+def test_without_a_front_an_ipv6_network_of_64_bits_is_a_client() -> None:
+    app = App()
+    layer = layer_of(app, request_limit=1)
+    addresses = ["2001:db8:1:2::1", "2001:db8:1:2:ffff::9", "2001:db8:1:3::1"]
+    assert [ask(layer, address=a)[0] for a in addresses] == [200, 429, 200]
+    names = [caller(scope).client.name for scope in app.scopes]
+    assert names == ["2001:db8:1:2::/64", "2001:db8:1:3::/64"]
+    assert app.scopes[0]["client"][0] == "2001:db8:1:2::1"
+
+
+def test_an_ipv4_address_an_ipv6_socket_gives_counts_as_itself() -> None:
+    layer = layer_of(App(), request_limit=1)
+    addresses = ["::ffff:192.0.2.1", "192.0.2.1", "::ffff:192.0.2.2"]
+    assert [ask(layer, address=a)[0] for a in addresses] == [200, 429, 200]
+
+
+def test_a_forwarded_ipv6_client_is_counted_by_its_network() -> None:
+    app = App()
+    layer = layer_of(app, job_limit=1)
+    jobs = {"path": "/api/v1/jobs", "method": "POST", "address": "127.0.0.1"}
+    hops = ["2001:db8:1:2::1", "[2001:db8:1:2::2]:4711"]
+    assert [ask(layer, **jobs, x_forwarded_for=h)[0] for h in hops] == [200, 429]
+    assert app.scopes[1]["client"] == ("2001:db8:1:2::2", 0)
+
+
 def test_a_third_job_of_a_client_is_refused() -> None:
     layer = layer_of(App(), clients=CLIENTS)
     jobs = {"path": "/api/v1/jobs", "method": "POST"}

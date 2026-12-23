@@ -9,13 +9,25 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
-from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
+from ipaddress import (
+    IPv4Address,
+    IPv6Address,
+    IPv6Network,
+    ip_address,
+    ip_network,
+)
 from typing import Any, Final
 
 from tuga._asgi import header
 from tuga._errors import TugaError
 
-__all__ = ["TrustedProxies", "forwarded_prefix", "forwarded_scheme", "peer_of"]
+__all__ = [
+    "TrustedProxies",
+    "counted_as",
+    "forwarded_prefix",
+    "forwarded_scheme",
+    "peer_of",
+]
 
 Address = IPv4Address | IPv6Address
 _UNIX: Final = "unix"
@@ -46,6 +58,16 @@ def peer_of(scope: Mapping[str, Any]) -> Address | str:
     if not client or not client[0]:
         return _UNIX
     return _address(str(client[0])) or str(client[0])
+
+
+def counted_as(client: Address | str) -> str:
+    """Return the name a client is limited under: an IPv6 one's is its /64 network.
+
+    One subscriber holds a whole /64 and could take a new address for each request.
+    """
+    if isinstance(client, IPv6Address):
+        return str(IPv6Network((int(client) >> 64 << 64, 64)))
+    return str(client)
 
 
 class TrustedProxies:

@@ -12,7 +12,8 @@ All notable changes to Tuga. The format follows
   with a key file every request but `/health` carries a client's key, a run that needs
   the server's own key is refused there (`public_read_only`), and without a key file it
   needs that key in `X-API-Key`; `request_limit` requests in `request_window` seconds
-  and `job_limit` active jobs per client. `caller` tells the app who called and
+  and `job_limit` active jobs per client: a key, or without a key file an IPv4 address
+  or an IPv6 /64 network. `caller` tells the app who called and
   whether it may start a keyed run that only the request's body or query names.
 - `client_keys` and `credential` read key files in the order of Nogat DEV-13.1: the
   fixed file, then the one `<TOOL>_<NAME>_KEY_FILE` names; a key in the environment, a

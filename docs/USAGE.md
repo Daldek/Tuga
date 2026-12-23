@@ -62,6 +62,9 @@ while its new key replaces the old. Mode `0600`, or `0640` for a container's gro
 | no key file, a keyed run without the right `X-API-Key` | `401 unauthorized`, `api_key_missing`, `api_key_invalid` or `api_key_not_configured` |
 | over the limit | `429 rate_limited`, `request_limit`, with `Retry-After` |
 
+With a key file each key is one client under `request_limit` and `job_limit`; without
+one each IPv4 address and each IPv6 /64 network, which one subscriber holds whole.
+
 `is_keyed_run` gets the method and the path; a `HEAD` counts as its `GET`. A keyed run
 that only the body or the query tells, such as a job's command or a route that also
 answers a plan, the server checks itself with `caller(scope).run_refused(scope)`: an
