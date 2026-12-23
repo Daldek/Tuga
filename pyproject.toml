@@ -26,6 +26,10 @@ classifiers = [
 # The layer imports the standard library only (ADR-0001).
 dependencies = []
 
+[project.optional-dependencies]
+# tuga.client only.
+client = ["httpx>=0.27"]
+
 [project.urls]
 Homepage = "https://github.com/Daldek/Tuga"
 Source = "https://github.com/Daldek/Tuga.git"

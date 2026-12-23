@@ -21,9 +21,19 @@
       "http_status": 405
     },
     {
+      "code": "missing_dependency",
+      "exit_code": 6,
+      "http_status": 503
+    },
+    {
       "code": "rate_limited",
       "exit_code": null,
       "http_status": 429
+    },
+    {
+      "code": "source_unavailable",
+      "exit_code": 5,
+      "http_status": 502
     },
     {
       "code": "unauthorized",

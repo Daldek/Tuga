@@ -20,7 +20,7 @@ documentation: [README.md](README.md). Nogat standard 1.12 (in preparation):
   decided here.
 - Every server of the ecosystem runs this code in front of its app. A key never reaches a
   log, an error or an exception's text; keys are compared in constant time.
-- `tuga` imports nothing outside the standard library
+- `tuga` imports nothing outside the standard library, `tuga.client` httpx only
   ([ADR-0001](docs/decisions/0001-one-library-for-the-servers-shared-layer.md)).
 - Never edit Nogat's copies, `src/tuga/schemas/nogat/*` and `scripts/nogat_interface.py`
   (DEV-15.6); copy them again and update `src/tuga/schemas/nogat/README.md`.
@@ -50,6 +50,9 @@ src/tuga/_limits.py         # requests in a window, active jobs
 src/tuga/_problems.py       # problem documents, in English and Polish
 src/tuga/_asgi.py           # reading a request, sending an answer
 src/tuga/_errors.py         # TugaError, the error registry
+src/tuga/client.py          # the client of a service: connect, replay (extra `client`)
+src/tuga/_services.py       # the address table [nogat.services], SourceUnavailable
+src/tuga/_recorded.py       # recorded answers, httpx transports
 src/tuga/schemas/nogat/     # copies of Nogat's schemas and error registry
 scripts/                    # gate, commit check, interface snapshot
 interface/                  # the snapshot of the public interface, generated

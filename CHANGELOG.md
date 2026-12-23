@@ -12,7 +12,8 @@ All notable changes to Tuga. The format follows
   with a key file every request but `/health` carries a client's key, a run that needs
   the server's own key is refused there (`public_read_only`), and without a key file it
   needs that key in `X-API-Key`; `request_limit` requests in `request_window` seconds
-  and `job_limit` active jobs per client. `caller` tells the app who called and
+  and `job_limit` active jobs per client: a key, or without a key file an IPv4 address
+  or an IPv6 /64 network. `caller` tells the app who called and
   whether it may start a keyed run that only the request's body or query names.
 - `client_keys` and `credential` read key files in the order of Nogat DEV-13.1: the
   fixed file, then the one `<TOOL>_<NAME>_KEY_FILE` names; a key in the environment, a
@@ -25,6 +26,10 @@ All notable changes to Tuga. The format follows
 - `Layer(service=…, checks=…)` answers `/health` (Nogat AGI-6.11) and `/api/v1/server`,
   `nogat-server/1` (Nogat AGI-6.7). A front gives `front_health` and answers the
   latter itself with `server_document`.
+- `tuga.client` (extra `client`): `connect` finds a service in `[nogat.services]` of
+  `nogat.toml` (Nogat DEV-18.1), reads the caller's key to it (Nogat AGI-6.13) and
+  returns a client with time limits, streaming both ways and `source_unavailable` for a
+  service that does not answer; `replay` answers a caller's tests from a recorded file.
 - `problem`, an error answer as `application/problem+json` in English or Polish.
 - The package `tuga`, the server layer of the Nogat tools: its
   repository with the gate, CI, the copies of Nogat's standard it reads and its

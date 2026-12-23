@@ -12,7 +12,7 @@ __all__ = ["TugaError", "registry"]
 
 
 class TugaError(Exception):
-    """A server cannot start as it is set up.
+    """A server cannot start as it is set up, or a service does not answer.
 
     Its message and details name files, variables and lines, never a key.
 

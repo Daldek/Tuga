@@ -14,6 +14,7 @@ from typing import Any
 from nogat_interface import read_library, write_interface
 
 import tuga
+import tuga.client
 from tuga._errors import registry
 
 INTERFACE = Path(__file__).resolve().parent.parent / "interface"
@@ -35,7 +36,9 @@ CODES = (
     "forbidden",
     "io_error",
     "method_not_allowed",
+    "missing_dependency",
     "rate_limited",
+    "source_unavailable",
     "unauthorized",
     "validation_error",
 )
@@ -50,7 +53,10 @@ def errors() -> dict[str, Any]:
 
 def write(directory: Path) -> None:
     """Write the snapshot of the installed package into `directory`."""
-    members = {"library.json": read_library(tuga, "tuga"), "errors.json": errors()}
+    members = {
+        "library.json": read_library(tuga, "tuga", modules=(tuga.client,)),
+        "errors.json": errors(),
+    }
     write_interface(directory, members, absent=ABSENT)
 
 
