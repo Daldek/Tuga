@@ -42,7 +42,8 @@ __all__ = ["CASES", "Report", "Result", "Server", "assert_conforms", "run"]
 Route = tuple[str, str]
 
 _WRONG: Final = "f" * 64
-_HOST: Final = "suite.example"
+_HOST: Final = "suite.example"  # a front's; without a key a server knows its own
+_LOCAL: Final = "localhost"
 _EVIL: Final = "evil.example"
 _REFUSED: Final = frozenset({307, 308, 401, 403, 404, 405})
 _PAGE_ONLY: Final = (  # DEV-15.22: a page's own routes are under /api/
@@ -203,15 +204,18 @@ class _Suite:
         peer: str | None = None,
         headers: Mapping[str, str] | None = None,
         body: Any = None,
+        content: bytes = b"",
     ) -> Answer:
         """Send a request; without `peer` from an address no other request had."""
         if peer is None:
             self.peers += 1
             peer = f"198.51.{self.peers >> 8 & 255}.{self.peers & 255}"
         transport = httpx.ASGITransport(app or self.server.app, client=(peer, 4711))
-        address = Address("suite", "suite", f"http://{_HOST}")
+        address = Address("suite", "suite", f"http://{_HOST if key else _LOCAL}")
         client = ServiceClient("suite", address, key=key, transport=transport)
-        return await client.request(method, path, headers=headers or {}, json=body)
+        return await client.request(
+            method, path, headers=headers or {}, json=body, content=content
+        )
 
     async def front(self, method: str, path: str, **more: Any) -> Answer:
         """Send a request with the client's first key."""
@@ -622,9 +626,51 @@ def _links(answer: Answer) -> list[str]:
             left.extend(value.values())
         elif isinstance(value, list):
             left.extend(value)
-        elif isinstance(value, str) and urlsplit(value).netloc in (_HOST, _EVIL):
+        elif isinstance(value, str) and urlsplit(value).netloc in (
+            _HOST,
+            _LOCAL,
+            _EVIL,
+        ):
             found.append(value)
     return found
+
+
+async def _foreign_host(suite: _Suite) -> None:
+    """AGI-6.9: a name that a page pointed at this computer is not the server's."""
+    for name in (_EVIL, f"{_EVIL}:8070", f"localhost.{_EVIL}"):
+        headers = {"Host": name}
+        answer = await suite.ask(
+            "GET", "/api/v1/server", app=suite.local, headers=headers
+        )
+        _problem(answer, 403, "forbidden", f"the host {name}", "invalid_host")
+
+
+async def _cross_site_write(suite: _Suite) -> None:
+    """AGI-6.9: a page of another site writes nothing; no browser passes."""
+    path = "/api/v1/no-such-route"  # refused before a route is looked for
+    own = await suite.ask("POST", path, app=suite.local)
+    _that(own.status == 404, f"POST {path} of no browser answers {own.status}")
+    for headers in (
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site", "Origin": f"https://{_EVIL}"},
+        {"Origin": f"http://{_EVIL}:8070"},
+        {"Origin": "null"},
+    ):
+        answer = await suite.ask("POST", path, app=suite.local, headers=headers)
+        _problem(answer, 403, "forbidden", f"POST with {headers}", "cross_site")
+
+
+async def _content_type(suite: _Suite) -> None:
+    """AGI-6.9: a body a page can send without asking first is not read."""
+    for kind in ("text/plain", "text/plain; x=application/json", None):
+        answer = await suite.front(
+            "POST",
+            "/api/v1/no-such-route",
+            headers={"Content-Type": kind} if kind else {},
+            content=b"{}",
+        )
+        what = f"a POST of {kind or 'no type'}"
+        _problem(answer, 400, "validation_error", what, "content_type")
 
 
 async def _request_limit(suite: _Suite) -> None:
@@ -692,6 +738,9 @@ _CASES: Final[dict[str, Case]] = {
     "job_limit": _job_limit,
     "forwarded_host": _forwarded_host,
     "forwarded_prefix": _forwarded_prefix,
+    "foreign_host": _foreign_host,
+    "cross_site_write": _cross_site_write,
+    "content_type": _content_type,
     "request_limit": _request_limit,
     "forwarded_for": _forwarded_for,
     "health_unlimited": _health_unlimited,

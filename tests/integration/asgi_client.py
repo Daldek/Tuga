@@ -45,7 +45,8 @@ class App:
 
 
 def layer_of(app: App, **settings: Any) -> Layer:
-    return Layer(app, service=SERVICE, **settings)
+    hosts = ["gamma.example", "h"]
+    return Layer(app, service=SERVICE, **{"hosts": hosts, **settings})
 
 
 def ask(
