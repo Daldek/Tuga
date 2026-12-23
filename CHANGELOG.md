@@ -36,6 +36,9 @@ All notable changes to Tuga. The format follows
   `nogat.toml` (Nogat DEV-18.1), reads the caller's key to it (Nogat AGI-6.13) and
   returns a client with time limits, streaming both ways and `source_unavailable` for a
   service that does not answer; `replay` answers a caller's tests from a recorded file.
+- `tuga.testing` (extra `testing`): the conformance suite of Nogat AGI §6, which a server
+  runs against itself in its tests: named cases for its paths, `/health`, problems, keys,
+  keyed runs and jobs, limits, the headers of a proxy and its logs.
 - `problem`, an error answer as `application/problem+json` in English or Polish.
 - The package `tuga`, the server layer of the Nogat tools: its
   repository with the gate, CI, the copies of Nogat's standard it reads and its

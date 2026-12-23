@@ -126,6 +126,35 @@
         }
       ],
       "name": "tuga.client"
+    },
+    {
+      "exports": [
+        {
+          "name": "CASES",
+          "signature": "constant: builtins.tuple"
+        },
+        {
+          "name": "Report",
+          "signature": "class (results: tuple[tuga.testing.Result, ...])"
+        },
+        {
+          "name": "Result",
+          "signature": "class (case: str, outcome: Literal['passed', 'failed', 'skipped'], detail: str = '')"
+        },
+        {
+          "name": "Server",
+          "signature": "class (*, app: collections.abc.Callable[[collections.abc.MutableMapping[str, Any], collections.abc.Callable[[], collections.abc.Awaitable[collections.abc.MutableMapping[str, Any]]], collections.abc.Callable[[collections.abc.MutableMapping[str, Any]], collections.abc.Awaitable[None]]], collections.abc.Awaitable[None]], keys: tuple[str, str], request_limit: int = 300, local: collections.abc.Callable[[collections.abc.MutableMapping[str, Any], collections.abc.Callable[[], collections.abc.Awaitable[collections.abc.MutableMapping[str, Any]]], collections.abc.Callable[[collections.abc.MutableMapping[str, Any]], collections.abc.Awaitable[None]]], collections.abc.Awaitable[None]] | None = None, failing: collections.abc.Callable[[collections.abc.MutableMapping[str, Any], collections.abc.Callable[[], collections.abc.Awaitable[collections.abc.MutableMapping[str, Any]]], collections.abc.Callable[[collections.abc.MutableMapping[str, Any]], collections.abc.Awaitable[None]]], collections.abc.Awaitable[None]] | None = None, run_key: str | None = None, keyed_runs: collections.abc.Sequence[tuple[str, str]] = (), job: collections.abc.Mapping[str, Any] | None = None, keyed_job: collections.abc.Mapping[str, Any] | None = None, job_limit: int = 2, ogcapi: str | None = None, logs: pathlib.Path | None = None, skip: collections.abc.Mapping[str, str] = <dataclasses._HAS_DEFAULT_FACTORY_CLASS>)"
+        },
+        {
+          "name": "assert_conforms",
+          "signature": "(server: tuga.testing.Server) -> tuga.testing.Report"
+        },
+        {
+          "name": "run",
+          "signature": "(server: tuga.testing.Server) -> tuga.testing.Report"
+        }
+      ],
+      "name": "tuga.testing"
     }
   ],
   "schema": "tuga-library/1"

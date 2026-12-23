@@ -15,7 +15,7 @@ command line, no server and no settings of its own.
 | `tuga` | the layer around an ASGI app: clients' keys, the run key, limits, the trusted proxy, `/health`, `nogat-server/1`, error documents | here |
 | `tuga` | `ProviderCache`, the cache of providers' answers | here |
 | `tuga.client` | the client with which a front or a tool calls a tool's server; needs the extra `client` | here |
-| `tuga.testing` | the conformance suite a server runs against itself | not yet |
+| `tuga.testing` | the conformance suite a server runs against itself; needs the extra `testing` | here |
 
 The rules these parts carry out are the standard's:
 [AGENT_INTERFACE §6](https://github.com/Daldek/Nogat/blob/main/standards/AGENT_INTERFACE.md).
@@ -267,6 +267,42 @@ the file: the request's method, path and body, never its headers or the key.
 `replay("hydrolog", path)` gives the same client without settings, a key or a network;
 a request the file lacks raises `LookupError`. Record again when the service's version
 moves, and read the file before committing it.
+
+## Checking a server
+
+A server that takes the layer runs the suite in its tests, with `tuga[testing]` in its
+development group:
+
+```python
+from tuga.testing import Server, assert_conforms
+
+def test_the_server_keeps_agi_6(tmp_path):
+    assert_conforms(
+        Server(
+            app=create_app(keys=clients_file, store=tmp_path),
+            keys=(OLD, NEW),            # two keys of one client in that file
+            local=create_app(keys=None, store=tmp_path),
+            failing=create_app(keys=None, store=tmp_path / "gone"),
+            run_key=RUN_KEY,
+            job={"command": "series long", "options": {}},
+            keyed_job={"command": "store sync", "options": {}},
+            ogcapi="/ogcapi/collections",
+        )
+    )
+```
+
+- The suite finds the keyed routes in the server's OpenAPI document; `keyed_runs` names
+  more. It calls the apps in the test's process. On a server that breaks a rule it can
+  start a keyed run, so give the apps a store of the test.
+- Each rule is a named case (`tuga.testing.CASES`). A failure raises `AssertionError`
+  with a line per case; `run` returns the same as a `Report`.
+- What the server lacks (no `job`, no `ogcapi`, no `local`) is reported as skipped. A
+  rule that does not hold for it yet is left out by name:
+  `skip={"page_routes": "until 4.0"}`; the report repeats the reason.
+- `logs` names a directory of the server's own log files, searched for the keys beside
+  the records of `logging`.
+
+The suite of this version checks standard 1.12.
 
 ## Schemas
 
