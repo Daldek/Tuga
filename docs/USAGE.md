@@ -35,6 +35,7 @@ app = Layer(
     request_window=60,
     job_limit=2,
     trusted_proxies="127.0.0.1",
+    hosts=["https://gamma.example.org/"],
     checks={"database_unavailable": database_answers},
 )
 ```
@@ -66,6 +67,9 @@ while its new key replaces the old. Mode `0600`, or `0640` for a container's gro
 | a path with a control character (`%0A`) | `404 not_found`, before any other check |
 | key file, no key or an unknown one | `401 unauthorized`, `front_key_missing` or `front_key_invalid` |
 | key file, a keyed run | `403 forbidden`, `public_read_only` |
+| no key file, another `Host` | `403 forbidden`, `invalid_host` |
+| no key file, a write from a page of another site | `403 forbidden`, `cross_site` |
+| a `POST` body of another type | `400 validation_error`, `content_type` |
 | no key file, a keyed run without the right `X-API-Key` | `401 unauthorized`, `api_key_missing`, `api_key_invalid` or `api_key_not_configured` |
 | over the limit | `429 rate_limited`, `request_limit`, with `Retry-After` |
 
@@ -153,6 +157,27 @@ from tuga import absolute_link
 
 absolute_link(scope, "/ogcapi/collections")  # https://<Host><prefix>/ogcapi/collections
 ```
+
+### Pages of other sites
+
+Any page a person opens can make their browser call a server on their computer or their
+network. The layer refuses that, without a setting:
+
+- **Hosts.** The server answers for `localhost`, the loopback addresses and `hosts`: names
+  or whole addresses, so pass those of `[nogat] gui` as they are. Ports are not compared.
+  A container, a server on a network's address and one behind a proxy that keeps `Host`
+  need their name there. Without it a page whose name was pointed at this computer would
+  read the server as its own site.
+- **Writes.** A method other than `GET`, `HEAD` and `OPTIONS`, and a WebSocket, is refused
+  with `Sec-Fetch-Site: cross-site`, and with an `Origin` that is no host of the server
+  where the browser says `same-site` or nothing. A program sends neither and passes.
+- **Bodies.** A `POST` takes `application/json`; a server that takes files names their
+  type too, `content_types=["application/json", "multipart/form-data"]`.
+
+A request with a client's key is not checked for its host and origin: no page has the
+key, and a front names its own hosts. The front checks them for its visitors, with this
+layer. `/health` answers for any name, since a monitor may call it by an address or a
+container's name, and it tells the state and the version only.
 
 ### Health and the server's document
 

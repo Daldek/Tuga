@@ -125,11 +125,12 @@ def test_with_a_key_file_no_address_is_read() -> None:
         ([], None, "http://localhost"),
     ],
 )
-def test_a_host_that_names_none_is_not_repeated(
+def test_a_host_that_names_none_is_not_repeated_to_a_front(
     hosts: list[str], server: Any, origin: str
 ) -> None:
     sent = [("host", value) for value in hosts]
-    linked = _href(layer_of(App()), sent=sent, more={"server": server})
+    layer = layer_of(App(), clients=CLIENTS)
+    linked = _href(layer, key=OLD, sent=sent, more={"server": server})
     assert linked == f"{origin}/ogcapi/"
 
 

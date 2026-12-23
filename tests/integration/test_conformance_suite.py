@@ -235,6 +235,27 @@ async def _stored_health(app: App, scope: Any, receive: Any, send: Any) -> None:
     await app(scope, receive, sent)
 
 
+async def _any_host(app: App, scope: Any, receive: Any, send: Any) -> None:
+    named = _header(scope, b"host") == b"suite.example"
+    headers = [
+        (n, b"localhost" if n == b"host" and not named else v)
+        for n, v in scope["headers"]
+    ]
+    await app({**scope, "headers": headers}, receive, send)
+
+
+async def _any_site(app: App, scope: Any, receive: Any, send: Any) -> None:
+    told = (b"sec-fetch-site", b"origin")
+    headers = [pair for pair in scope["headers"] if pair[0] not in told]
+    await app({**scope, "headers": headers}, receive, send)
+
+
+async def _any_body(app: App, scope: Any, receive: Any, send: Any) -> None:
+    headers = [pair for pair in scope["headers"] if pair[0] != b"content-type"]
+    headers.append((b"content-type", b"application/json"))
+    await app({**scope, "headers": headers}, receive, send)
+
+
 def _counted_health() -> Any:
     asked = 0
 
@@ -291,6 +312,9 @@ BROKEN: dict[str, tuple[Callable[[], Server], set[str]]] = {
     "job_limit": (lambda: _server(settings={"job_limit": 3}), set()),
     "forwarded_host": (lambda: _wrapped(_believed_host), set()),
     "forwarded_prefix": (lambda: _server(Toy("prefix")), set()),
+    "foreign_host": (lambda: _wrapped(_any_host), set()),
+    "cross_site_write": (lambda: _wrapped(_any_site), set()),
+    "content_type": (lambda: _wrapped(_any_body), set()),
     "request_limit": (lambda: _server(app=_layer(Toy(), request_limit=500)), set()),
     "forwarded_for": (lambda: _wrapped(_believed_address), set()),
     "health_unlimited": (lambda: _wrapped(_counted_health()), set()),
@@ -343,6 +367,8 @@ def test_what_a_server_lacks_is_skipped_by_name_and_told() -> None:
         "forwarded_host",
         "forwarded_prefix",
         "forwarded_for",
+        "foreign_host",
+        "cross_site_write",
     }
     assert all(report.skipped.values())
 

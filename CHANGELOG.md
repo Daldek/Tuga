@@ -25,6 +25,10 @@ All notable changes to Tuga. The format follows
   with a key file the last two from an authenticated request, and no address (Nogat
   AGI-6.9). Without one the prefix counts only with `proxy_prefix=True`. The app gets no other header of a proxy. `absolute_link` builds the links of
   OGC API; `X-Forwarded-Host` is never read.
+- `Layer(hosts=…, content_types=…)`: without a client's key a server answers for this
+  computer's names and the hosts it is given only (`invalid_host`) and refuses a write of
+  another site's page (`cross_site`); a `POST` body is `application/json` unless the
+  server names other types.
 - `Layer(service=…, checks=…)` answers `/health` (Nogat AGI-6.11) and `/api/v1/server`,
   `nogat-server/1` (Nogat AGI-6.7). A front gives `front_health` and answers the
   latter itself with `server_document`.

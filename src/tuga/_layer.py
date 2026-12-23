@@ -21,6 +21,7 @@ from tuga._asgi import (
     path_of,
     url_path,
 )
+from tuga._guard import Guard
 from tuga._keys import Client, ClientKeys
 from tuga._limits import JobLimiter, JobSlot, RateLimiter
 from tuga._problems import Problem, problem
@@ -220,6 +221,14 @@ class Layer:
         Whether the trusted proxy sets ``X-Forwarded-Prefix`` itself; by default the
         header is ignored, since a proxy that does not know it passes a visitor's on.
         With a key file the header is a known client's and is read without this.
+    hosts : iterable of str, optional
+        The names the server answers for beside ``localhost`` and the loopback
+        addresses, or the addresses of its pages, such as those of ``[nogat] gui``.
+        Another ``Host`` is refused (``403``, ``invalid_host``), and so is a write that
+        a page of another site sends (``cross_site``). A client's key takes their
+        place, since no page has one, and ``/health`` answers for any name.
+    content_types : iterable of str, optional
+        The types of a ``POST``'s body the server takes.
     checks : Mapping, optional
         The dependencies the server owns, its database or its store: the ``reason`` of
         a failure and a check that is true while the dependency works, a coroutine
@@ -233,7 +242,7 @@ class Layer:
     Raises
     ------
     TugaError
-        When a trusted proxy is no address and no network.
+        When a trusted proxy is no address and no network, or a host is no name.
     """
 
     def __init__(
@@ -249,6 +258,8 @@ class Layer:
         job_limit: int = 2,
         trusted_proxies: str | Iterable[str] = "127.0.0.1",
         proxy_prefix: bool = False,
+        hosts: Iterable[str] = (),
+        content_types: Iterable[str] = ("application/json",),
         checks: Mapping[str, Check] | None = None,
         front_health: Callable[[str], Health] | None = None,
     ) -> None:
@@ -260,6 +271,7 @@ class Layer:
         self._jobs = JobLimiter(job_limit)
         self._proxies = TrustedProxies(trusted_proxies)
         self._prefixed = proxy_prefix or clients is not None
+        self._guard = Guard(hosts, content_types)
         self._service = service
         self._checks = Checks(checks or {})
         self._front_health = front_health
@@ -330,6 +342,9 @@ class Layer:
         """Return the scope for the app, or the problem that refuses the request."""
         passed = dict(scope)
         if self._clients is None:
+            foreign = self._guard.foreign(scope)
+            if foreign is not None:
+                return foreign
             peer = peer_of(scope)
             believed = self._proxies.trusts(peer)
             address = self._proxies.client(peer, scope)
@@ -341,6 +356,9 @@ class Layer:
             if isinstance(found, Problem):
                 return found
             client, believed = found, True
+        unread = self._guard.unread(scope)
+        if unread is not None:
+            return unread
         wait = self._rate.wait(client)
         if wait:
             limit, window = self._rate.limit, f"{self._rate.window:g}"
