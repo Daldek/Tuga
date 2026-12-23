@@ -17,6 +17,14 @@ All notable changes to Tuga. The format follows
 - `client_keys` and `credential` read key files in the order of Nogat DEV-13.1: the
   fixed file, then the one `<TOOL>_<NAME>_KEY_FILE` names; a key in the environment, a
   file open to others or one that cannot be used stops the start.
+- `Layer(trusted_proxies=…)`: the client's address, the scheme and the prefix from
+  `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Prefix` of a trusted proxy;
+  with a key file the last two from an authenticated request, and no address (Nogat
+  AGI-6.9). The app gets no other header of a proxy. `absolute_link` builds the links of
+  OGC API; `X-Forwarded-Host` is never read.
+- `Layer(service=…, checks=…)` answers `/health` (Nogat AGI-6.11) and `/api/v1/server`,
+  `nogat-server/1` (Nogat AGI-6.7). A front gives `front_health` and answers the
+  latter itself with `server_document`.
 - `problem`, an error answer as `application/problem+json` in English or Polish.
 - The package `tuga`, the server layer of the Nogat tools: its
   repository with the gate, CI, the copies of Nogat's standard it reads and its

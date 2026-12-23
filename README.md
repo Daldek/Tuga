@@ -5,8 +5,8 @@
 Tuga is a small Python library for developers of servers in the Nogat ecosystem. A
 server wraps its ASGI app in Tuga's layer and gets what every server of the
 ecosystem shares: clients' keys, limits per client, the trusted proxy, error
-documents and `/health`. Tuga itself has no command line and no server. The keys and
-the limits are here; the rest is being written.
+documents and `/health`. Tuga itself has no command line and no server. The layer is
+here; the client between tools and the conformance suite are being written.
 
 ## Installation
 

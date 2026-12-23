@@ -3,25 +3,17 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable, Mapping, MutableMapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from tuga._asgi import Receive, Scope, Send, answer, header, url_path
 from tuga._errors import registry
 
-__all__ = ["Problem", "header", "problem"]
+__all__ = ["Problem", "Text", "problem"]
 
-Scope = MutableMapping[str, Any]
-Message = MutableMapping[str, Any]
-Receive = Callable[[], Awaitable[Message]]
-Send = Callable[[Message], Awaitable[None]]
-
+Text = str | Mapping[str, str]
 _PAGE: Final = "https://github.com/Daldek/Nogat/blob/main/standards/ERROR_REGISTRY.md"
-
-
-def header(scope: Mapping[str, Any], name: bytes) -> list[str]:
-    """Return every value of a request header, as the client sent them."""
-    return [v.decode("latin-1") for n, v in scope.get("headers", []) if n == name]
 
 
 def _language(scope: Mapping[str, Any]) -> str:
@@ -37,6 +29,10 @@ def _language(scope: Mapping[str, Any]) -> str:
         if tag and weight > best:
             best, language = weight, tag.strip().lower().partition("-")[0]
     return "pl" if language == "pl" else "en"
+
+
+def _said(text: Text, language: str) -> str:
+    return text if isinstance(text, str) else text.get(language, text["en"])
 
 
 @dataclass(frozen=True)
@@ -60,30 +56,17 @@ class Problem:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Send the answer; to a `HEAD` request without its body."""
         body = json.dumps(self.body, ensure_ascii=False).encode()
-        headers = {**self.headers, "Content-Length": str(len(body))}
-        await send(
-            {
-                "type": "http.response.start",
-                "status": self.status,
-                "headers": [
-                    (name.lower().encode("latin-1"), value.encode("latin-1"))
-                    for name, value in headers.items()
-                ],
-            }
-        )
-        if scope.get("method") == "HEAD":
-            body = b""
-        await send({"type": "http.response.body", "body": body})
+        await answer(scope, send, self.status, self.headers, body)
 
 
 def problem(
     scope: Mapping[str, Any],
     code: str,
-    message: str,
+    message: Text,
     *,
     reason: str,
     details: Mapping[str, Any] | None = None,
-    hint: str | None = None,
+    hint: Text | None = None,
     headers: Mapping[str, str] | None = None,
 ) -> Problem:
     """Return the problem of a request.
@@ -94,14 +77,14 @@ def problem(
         The request's ASGI scope: its path and its ``Accept-Language``.
     code : str
         A code of Nogat's error registry, which gives the status and the title.
-    message : str
-        What is wrong, in English.
+    message : str or Mapping
+        What is wrong, in English, or by language: ``{"en": …, "pl": …}``.
     reason : str
         ``details.reason``, a snake_case code.
     details : Mapping, optional
         More details.
-    hint : str, optional
-        What the caller can do.
+    hint : str or Mapping, optional
+        What the caller can do, as `message`.
     headers : Mapping, optional
         More headers, such as ``Retry-After``.
     """
@@ -112,13 +95,13 @@ def problem(
         "type": f"{_PAGE}#{code}",
         "title": entry[f"title_{language}"],
         "status": status,
-        "detail": message,
-        "instance": str(scope.get("path", "")),
+        "detail": _said(message, language),
+        "instance": url_path(str(scope.get("path", ""))),
         "code": code,
         "details": {"reason": reason, **(details or {})},
     }
     if hint:
-        body["hint"] = hint
+        body["hint"] = _said(hint, language)
     sent = {
         "Content-Type": "application/problem+json",
         "Content-Language": language,

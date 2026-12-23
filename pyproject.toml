@@ -51,6 +51,9 @@ dev = [
     "pytest-cov>=5.0",
     # Its user configuration directory is the one config_dir() must return.
     "platformdirs>=4.0",
+    # The documents of the layer are validated against Nogat's schemas.
+    "jsonschema>=4.23",
+    "types-jsonschema>=4.23",
 ]
 
 [tool.ruff]

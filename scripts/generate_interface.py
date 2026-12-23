@@ -34,6 +34,7 @@ CODES = (
     "data_error",
     "forbidden",
     "io_error",
+    "method_not_allowed",
     "rate_limited",
     "unauthorized",
     "validation_error",

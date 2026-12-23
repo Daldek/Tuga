@@ -16,6 +16,11 @@
       "http_status": 500
     },
     {
+      "code": "method_not_allowed",
+      "exit_code": null,
+      "http_status": 405
+    },
+    {
       "code": "rate_limited",
       "exit_code": null,
       "http_status": 429
