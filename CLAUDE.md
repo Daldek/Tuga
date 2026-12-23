@@ -49,6 +49,7 @@ src/tuga/_keys.py           # key files, their order and what stops the start
 src/tuga/_limits.py         # requests in a window, active jobs
 src/tuga/_problems.py       # problem documents, in English and Polish
 src/tuga/_asgi.py           # reading a request, sending an answer
+src/tuga/_cache.py          # ProviderCache: providers' answers, per key and as snapshots
 src/tuga/_errors.py         # TugaError, the error registry
 src/tuga/client.py          # the client of a service: connect, replay (extra `client`)
 src/tuga/_services.py       # the address table [nogat.services], SourceUnavailable

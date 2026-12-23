@@ -26,6 +26,10 @@ All notable changes to Tuga. The format follows
 - `Layer(service=…, checks=…)` answers `/health` (Nogat AGI-6.11) and `/api/v1/server`,
   `nogat-server/1` (Nogat AGI-6.7). A front gives `front_health` and answers the
   latter itself with `server_document`.
+- `ProviderCache`, a tool's cache of its providers' answers in every server mode (Nogat
+  AGI-6.8): `get` per command and options, `snapshot` for a source's whole answer
+  refreshed in the background, one run for requests at one time, nothing kept of a
+  source the tool does not declare or forbids.
 - `tuga.client` (extra `client`): `connect` finds a service in `[nogat.services]` of
   `nogat.toml` (Nogat DEV-18.1), reads the caller's key to it (Nogat AGI-6.13) and
   returns a client with time limits, streaming both ways and `source_unavailable` for a

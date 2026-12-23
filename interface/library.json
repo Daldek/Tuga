@@ -25,8 +25,20 @@
       "signature": "class (app: collections.abc.Callable[[collections.abc.MutableMapping[str, Any], collections.abc.Callable[[], collections.abc.Awaitable[collections.abc.MutableMapping[str, Any]]], collections.abc.Callable[[collections.abc.MutableMapping[str, Any]], collections.abc.Awaitable[None]]], collections.abc.Awaitable[None]], *, service: tuga._server.Service, clients: tuga._keys.ClientKeys | None = None, run_key: str | None = None, is_keyed_run: collections.abc.Callable[[str, str], bool] = <builtins.function>, request_limit: int = 300, request_window: float = 60, job_limit: int = 2, trusted_proxies: str | collections.abc.Iterable[str] = '127.0.0.1', checks: collections.abc.Mapping[str, collections.abc.Callable[[], bool | collections.abc.Awaitable[bool]]] | None = None, front_health: collections.abc.Callable[[str], tuga._server.Health] | None = None)"
     },
     {
+      "name": "NEVER",
+      "signature": "constant: builtins.float"
+    },
+    {
       "name": "Problem",
       "signature": "class (status: int, body: dict[str, Any], headers: dict[str, str] = <dataclasses._HAS_DEFAULT_FACTORY_CLASS>)"
+    },
+    {
+      "name": "Provided",
+      "signature": "class (value: 'T', fetched_at: 'datetime', age: 'float', remaining: 'float')"
+    },
+    {
+      "name": "ProviderCache",
+      "signature": "class (sources: 'Mapping[str, float]', *, is_ok: 'Callable[[T], bool]', size: 'int' = 4096, clock: 'Callable[[], float]' = <builtins.builtin_function_or_method>)"
     },
     {
       "name": "Service",

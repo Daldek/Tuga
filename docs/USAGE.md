@@ -13,7 +13,7 @@ command line, no server and no settings of its own.
 | Module | Holds | State |
 |---|---|---|
 | `tuga` | the layer around an ASGI app: clients' keys, the run key, limits, the trusted proxy, `/health`, `nogat-server/1`, error documents | here |
-| `tuga` | the cache of providers' answers | not yet |
+| `tuga` | `ProviderCache`, the cache of providers' answers | here |
 | `tuga.client` | the client with which a front or a tool calls a tool's server; needs the extra `client` | here |
 | `tuga.testing` | the conformance suite a server runs against itself | not yet |
 
@@ -127,6 +127,45 @@ A front gives `front_health` instead: from the name of the host asked for it ret
 `Health()`, or `Health("unreachable", retry_after=60)`, from its last refresh. It then
 answers `/api/v1/server` itself, with `server_document` and one `Service` for each
 service of the deployment.
+
+## Keeping providers' answers
+
+A command that uses the network never asks its provider once per request of a client, in
+any mode of the server: with a key file, without one, on one computer. The tool answers
+from one `ProviderCache` and runs its own connector on a miss; Tuga asks no provider.
+
+```python
+from tuga import NEVER, ProviderCache
+
+cache = ProviderCache(
+    {"agency-current": 3600, "agency-archive": 86_400, "map-tiles": NEVER},
+    is_ok=lambda envelope: envelope["status"] == "ok",
+)
+
+kept = await cache.get("agency-archive", "series", options, run)
+whole = await cache.snapshot("agency-current", "current", {}, run_all, refresh=600)
+```
+
+| | `get` | `snapshot` |
+|---|---|---|
+| for | an answer per command and normalized options | a source's whole answer, which the tool narrows to each request |
+| asks the provider | on a miss | on a miss, and in the background once older than `refresh` |
+| requests at one time | wait for one run | wait for one run on a miss, else get the last answer |
+| after a failure | the next request asks again | nobody asks for `retry` seconds (60); the last answer serves meanwhile |
+
+- The tool declares for each source, from its terms, the seconds an answer may be kept.
+  A source it does not declare, or declares `NEVER`, is neither kept nor shared, and an
+  answer made from several sources (`("a", "b")`) lasts as the strictest allows.
+- `cache.keeps(source)` is 0 for such a source: give its commands `rest.key: true`, since
+  each request asks the provider.
+- An error and an answer that is not `is_ok` are not kept. At most `size` answers (4096)
+  stay, in memory only.
+- The result has `value`, `fetched_at`, `age` and `remaining`, for `Age` and
+  `Cache-Control`; with `remaining` 0 send `no-store`. Never change `value`: it serves
+  other requests too.
+- `run` is a coroutine function: a blocking connector runs in `asyncio.to_thread`.
+- A kept answer keeps its source's attribution and terms lines, and keeping it gives no
+  right to pass the data on.
 
 ## Calling a service
 
