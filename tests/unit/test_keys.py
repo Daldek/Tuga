@@ -10,7 +10,7 @@ import pytest
 from platformdirs.macos import MacOS
 
 import tuga
-from tuga import TugaError, client_keys, credential
+from tuga import TugaError, client_keys, credential, credential_source
 
 FRONT, FRONT_NEW, OTHER = "a" * 64, "b" * 64, "c" * 64
 
@@ -46,6 +46,57 @@ def test_the_named_file_alone_works(tmp_path: Path) -> None:
 def test_without_a_file_a_server_has_no_clients_and_no_run_key(tmp_path: Path) -> None:
     assert client_keys("gamma", environ={}, directory=tmp_path) is None
     assert credential("gamma", "api", environ={}, directory=tmp_path) is None
+
+
+@pytest.mark.parametrize("blank", ["", " "])
+def test_a_variable_that_names_no_file_stops_the_start(
+    tmp_path: Path, blank: str
+) -> None:
+    error = _refused(tmp_path, {"GAMMA_FRONT_KEY_FILE": blank})
+    assert error.details == {
+        "reason": "key_file_unnamed",
+        "variable": "GAMMA_FRONT_KEY_FILE",
+    }
+    with pytest.raises(TugaError):
+        credential(
+            "gamma", "api", environ={"GAMMA_API_KEY_FILE": blank}, directory=tmp_path
+        )
+
+
+def test_a_server_that_needs_keys_does_not_start_without(tmp_path: Path) -> None:
+    with pytest.raises(TugaError) as caught:
+        client_keys("gamma", required=True, environ={}, directory=tmp_path)
+    error = caught.value
+    assert error.details["reason"] == "key_file_missing"
+    assert "keys/gamma-front.key" in error.message
+    assert "GAMMA_FRONT_KEY_FILE" in error.message
+    _file(tmp_path / "keys" / "gamma-front.key", f"latarnik {FRONT}\n")
+    keys = client_keys("gamma", required=True, environ={}, directory=tmp_path)
+    assert keys.names == ("latarnik",)
+
+
+def test_a_source_is_told_with_the_file_it_hides(tmp_path: Path) -> None:
+    named = _file(tmp_path / "x", f"latarnik {FRONT_NEW}\n")
+    env = {"GAMMA_FRONT_KEY_FILE": str(named)}
+    files = ["keys/gamma-front.key", "GAMMA_FRONT_KEY_FILE"]
+
+    def told(environ: dict[str, str]) -> dict[str, object]:
+        return credential_source(
+            "gamma", "front", environ=environ, directory=tmp_path
+        ).to_dict()
+
+    missing = {"state": "missing", "files": files, "source": None, "hidden": False}
+    assert told({}) == missing
+    present = {**missing, "state": "present"}
+    assert told(env) == {**present, "source": files[1]}
+    fixed = _file(tmp_path / "keys" / "gamma-front.key", f"latarnik {FRONT}\n")
+    assert told({}) == {**present, "source": files[0]}
+    assert told(env) == {**present, "source": files[0], "hidden": True}
+    assert told({"GAMMA_FRONT_KEY_FILE": str(fixed)})["hidden"] is False
+    keys = client_keys("gamma", environ=env, directory=tmp_path)
+    assert keys is not None
+    assert keys.source is not None
+    assert (keys.source.path, keys.source.hidden) == (fixed, named)
 
 
 def test_the_run_key_has_the_same_two_sources(tmp_path: Path) -> None:

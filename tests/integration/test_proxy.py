@@ -33,7 +33,7 @@ def test_a_forged_address_left_of_the_proxys_does_not_escape_it() -> None:
 def test_the_app_gets_the_client_and_scheme_a_trusted_proxy_names() -> None:
     app = App()
     ask(
-        layer_of(app),
+        layer_of(app, proxy_prefix=True),
         address=PROXY,
         x_forwarded_for="198.51.100.7",
         x_forwarded_host="evil.example",
@@ -60,11 +60,25 @@ def test_the_app_gets_nothing_another_peer_forwards() -> None:
 
 
 def test_a_link_names_the_address_the_client_used() -> None:
-    layer = layer_of(App())
+    layer = layer_of(App(), proxy_prefix=True)
     asked = {"host": "gamma.example:8443", "address": PROXY}
     assert _href(layer, **asked) == "http://gamma.example:8443/ogcapi/"
     linked = _href(layer, **asked, **FORWARDED)
     assert linked == "https://gamma.example:8443/gamma/ogcapi/"
+
+
+def test_a_prefix_an_ordinary_proxy_passes_on_is_not_believed() -> None:
+    app = App()
+    asked = {"host": "gamma.example", "address": PROXY, **FORWARDED}
+    assert _href(layer_of(app), **asked) == "https://gamma.example/ogcapi/"
+    assert [name for name, _ in app.scopes[0]["headers"]] == [
+        b"host",
+        b"x-forwarded-proto",
+    ]
+    # nor is another peer's where the proxy sends one
+    asked["address"] = "192.0.2.1"
+    linked = _href(layer_of(App(), proxy_prefix=True), **asked)
+    assert linked == "http://gamma.example/ogcapi/"
 
 
 def test_no_link_is_built_from_a_forwarded_host() -> None:
@@ -123,7 +137,8 @@ def test_a_mounted_server_links_below_its_mount() -> None:
     app = App()
     more = {"root_path": "/tools/żaba"}
     asked = {"host": "h", "address": PROXY, **FORWARDED}
-    ask(layer_of(app), "/tools/żaba/ogcapi/x", more=more, **asked)
+    layer = layer_of(app, proxy_prefix=True)
+    ask(layer, "/tools/żaba/ogcapi/x", more=more, **asked)
     (scope,) = app.scopes
     # what a router of the app does to the scope does not move the link
     inner = {**scope, "root_path": "/tools/żaba/ogcapi"}

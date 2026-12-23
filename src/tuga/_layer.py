@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final
@@ -32,10 +33,10 @@ from tuga._proxy import (
 )
 from tuga._server import (
     Check,
+    Checks,
     Health,
     Service,
     health_answer,
-    run_checks,
     server_document,
 )
 
@@ -44,6 +45,7 @@ __all__ = ["Caller", "Layer", "absolute_link", "caller"]
 _SCOPE: Final = "tuga.caller"
 _POLICY_VIOLATION: Final = 1008  # RFC 6455 7.4.1
 _READ: Final = ("GET", "HEAD")
+_CONTROL: Final = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 _NO_KEY: Final = {
     "en": "The request carries no client key",
@@ -85,6 +87,7 @@ class Caller:
     client: Client
     _layer: Layer = field(repr=False)
     _base: str = ""  # the path of the app's root at the address the client used
+    _run_checked: bool = False  # the layer saw the right run key, and dropped it
 
     def run_refused(self, scope: Mapping[str, Any]) -> Problem | None:
         """Return why this client may not start a keyed run; None when it may.
@@ -93,13 +96,15 @@ class Caller:
         is in the body, or a route that also answers a plan (``?check=true``). The
         server sends the answer instead of running.
         """
-        return self._layer._run_refused(scope)
+        return None if self._run_checked else self._layer._run_refused(scope)
 
     def start_job(self) -> JobSlot | None:
         """Take a place for a job; None when the client has its most active jobs.
 
-        The server gives the place back with `JobSlot.release` when the job ended,
-        however it ended, and answers None with `job_limit_reached`.
+        The server starts the job in a ``with`` of the place, which gives it back when
+        that fails; once started, the job keeps it (`JobSlot.keep`) and gives it back
+        with `JobSlot.release`, however it ended. It answers None with
+        `job_limit_reached`.
         """
         return self._layer._jobs.start(self.client)
 
@@ -141,7 +146,8 @@ def absolute_link(scope: Mapping[str, Any], path: str) -> str:
     """Return an absolute link to a path of the server, for OGC API only (AGI-6.9).
 
     It names the address the client used: the request's ``Host``, its scheme and the
-    prefix a trusted proxy sent. Every other link and ``Location`` stays relative.
+    prefix a front or a trusted proxy sent. Every other link and ``Location`` stays
+    relative.
 
     Parameters
     ----------
@@ -177,11 +183,14 @@ class Layer:
 
     With a key file every request but ``/health`` carries a client's key, and that
     client may do what the public may: a keyed run is refused. Without one a keyed run
-    needs the server's own key in ``X-API-Key``. No path is outside the check.
+    needs the server's own key in ``X-API-Key``. No path is outside the check, and one
+    with a control character is no path here (``404``): a router may take it for the
+    route without it.
 
-    The app never sees a key: the layer drops the header it checked. It drops every
-    header of a proxy too, but the ``X-Forwarded-Proto`` and ``X-Forwarded-Prefix`` it
-    believed; the scope's ``client`` and ``scheme`` are then the client's.
+    The app never sees a client's key, nor a run key the layer checked or, with a key
+    file, any. The layer drops every header of a proxy too, but the
+    ``X-Forwarded-Proto`` and ``X-Forwarded-Prefix`` it believed; the scope's
+    ``client`` and ``scheme`` are then the client's.
 
     Parameters
     ----------
@@ -204,13 +213,18 @@ class Layer:
     job_limit : int, optional
         Active jobs of one client.
     trusted_proxies : str or iterable of str, optional
-        Addresses, networks or ``unix``: the peers whose ``X-Forwarded-For``,
-        ``X-Forwarded-Proto`` and ``X-Forwarded-Prefix`` are believed. With a key file
-        the client's key takes their place, and no address is read.
+        Addresses, networks or ``unix``: the peers whose ``X-Forwarded-For`` and
+        ``X-Forwarded-Proto`` are believed. With a key file the client's key takes
+        their place, and no address is read.
+    proxy_prefix : bool, optional
+        Whether the trusted proxy sets ``X-Forwarded-Prefix`` itself; by default the
+        header is ignored, since a proxy that does not know it passes a visitor's on.
+        With a key file the header is a known client's and is read without this.
     checks : Mapping, optional
         The dependencies the server owns, its database or its store: the ``reason`` of
         a failure and a check that is true while the dependency works, a coroutine
-        function if it waits. Each request for ``/health`` runs them.
+        function if it waits; another runs in a thread. Requests for ``/health`` share
+        one run, whose result is kept for a second.
     front_health : callable, optional
         A front's: given the name of the host asked for, in lower case and empty
         without one, its state from the last refresh. ``/api/v1/server`` is then the
@@ -234,6 +248,7 @@ class Layer:
         request_window: float = 60,
         job_limit: int = 2,
         trusted_proxies: str | Iterable[str] = "127.0.0.1",
+        proxy_prefix: bool = False,
         checks: Mapping[str, Check] | None = None,
         front_health: Callable[[str], Health] | None = None,
     ) -> None:
@@ -244,8 +259,9 @@ class Layer:
         self._rate = RateLimiter(request_limit, request_window)
         self._jobs = JobLimiter(job_limit)
         self._proxies = TrustedProxies(trusted_proxies)
+        self._prefixed = proxy_prefix or clients is not None
         self._service = service
-        self._checks = dict(checks or {})
+        self._checks = Checks(checks or {})
         self._front_health = front_health
         document = server_document([service])
         self._document = json.dumps(document, ensure_ascii=False).encode()
@@ -262,7 +278,7 @@ class Layer:
         if kind == "http" and path == "/health":
             await self._answer_health(scope, receive, send)
             return
-        passed = self._check(scope, path)
+        passed = self._check(scope, path) if _is_plain(scope) else _no_route(scope)
         if isinstance(passed, Problem):
             if kind == "http":
                 await passed(scope, receive, send)
@@ -298,7 +314,7 @@ class Layer:
             asked = host(scope)
             health = self._front_health(asked[1] if asked else "")
         else:
-            health = await run_checks(self._checks)
+            health = await self._checks.state()
         await answer(scope, send, *health_answer(self._service, health))
 
     def _describes(self, scope: Scope, path: str) -> bool:
@@ -339,14 +355,16 @@ class Layer:
                 details={"retry_after_s": wait},
                 headers={"Retry-After": str(wait)},
             )
-        dropped = {b"authorization"} if self._clients is not None else set()
-        if self._is_keyed_run(_method(scope), path):
+        front = self._clients is not None
+        dropped = {b"authorization", b"x-api-key"} if front else set()
+        run_checked = self._is_keyed_run(_method(scope), path)
+        if run_checked:
             refusal = self._run_refused(scope)
             if refusal is not None:
                 return refusal
             dropped.add(b"x-api-key")
         scheme = forwarded_scheme(scope) if believed else None
-        prefix = forwarded_prefix(scope) if believed else None
+        prefix = forwarded_prefix(scope) if believed and self._prefixed else None
         kept = set()
         if scheme is not None:
             passed["scheme"] = scheme
@@ -359,7 +377,7 @@ class Layer:
             if name not in dropped and (name in kept or not _of_a_proxy(name))
         ]
         base = (prefix or "") + url_path(str(scope.get("root_path", "")))
-        passed[_SCOPE] = Caller(client, self, base)
+        passed[_SCOPE] = Caller(client, self, base, run_checked)
         return passed
 
     @staticmethod
@@ -425,6 +443,22 @@ class Layer:
                 "pl": "Wyślij klucz serwera w nagłówku X-API-Key.",
             },
         )
+
+
+def _is_plain(scope: Mapping[str, Any]) -> bool:
+    return _CONTROL.search(str(scope.get("path", ""))) is None
+
+
+def _no_route(scope: Mapping[str, Any]) -> Problem:
+    return problem(
+        scope,
+        "not_found",
+        {
+            "en": "No path of this server holds a control character",
+            "pl": "Żaden adres tego serwera nie zawiera znaku sterującego",
+        },
+        reason="unknown_route",
+    )
 
 
 def _method(scope: Mapping[str, Any]) -> str:

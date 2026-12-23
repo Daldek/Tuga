@@ -5,16 +5,26 @@ from __future__ import annotations
 import math
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Hashable
+from typing import Final, Self
 
 __all__ = ["JobLimiter", "JobSlot", "RateLimiter"]
+
+_CLIENTS: Final = 20_000  # of the window, about 20 MB; far above a server's real ones
+
+
+def _count(name: str, limit: int) -> int:
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise ValueError(f"{name} must be a positive whole number")
+    return limit
 
 
 class RateLimiter:
     """At most ``limit`` requests of a client in any ``window`` seconds.
 
-    Kept in memory only; a client without a request in the window is forgotten.
+    Kept in memory only; a client without a request in the window is forgotten, and
+    beyond ``most`` clients the one whose last request is the oldest.
 
     Parameters
     ----------
@@ -24,18 +34,24 @@ class RateLimiter:
         The window in seconds.
     clock : callable, optional
         A clock that never goes back, in seconds.
+    most : int, optional
+        Clients kept at one time.
     """
 
     def __init__(
-        self, limit: int, window: float, clock: Callable[[], float] = time.monotonic
+        self,
+        limit: int,
+        window: float,
+        clock: Callable[[], float] = time.monotonic,
+        most: int = _CLIENTS,
     ) -> None:
-        if limit < 1 or window <= 0:
-            raise ValueError("limit and window must be positive")
-        self.limit = limit
+        self.limit = _count("request_limit", limit)
+        if not (math.isfinite(window) and window > 0):
+            raise ValueError("request_window must be a positive, finite time")
         self.window = window
         self._clock = clock
-        self._times: dict[Hashable, deque[float]] = {}
-        self._swept = clock()
+        self._most = most
+        self._times: OrderedDict[Hashable, deque[float]] = OrderedDict()
         self._lock = threading.Lock()
 
     def wait(self, client: Hashable) -> int:
@@ -45,29 +61,55 @@ class RateLimiter:
         """
         with self._lock:
             now = self._clock()
-            if now - self._swept >= self.window:
-                self._sweep(now)
             times = self._times.setdefault(client, deque())
+            self._times.move_to_end(client)  # one refused stays known too
             while times and now - times[0] >= self.window:
                 times.popleft()
             if len(times) >= self.limit:
                 return max(1, math.ceil(times[0] + self.window - now))
             times.append(now)
+            self._forget(now)
             return 0
 
-    def _sweep(self, now: float) -> None:
-        self._swept = now
-        idle = [c for c, t in self._times.items() if now - t[-1] >= self.window]
-        for client in idle:
+    def _forget(self, now: float) -> None:
+        """Drop the clients at the front that are idle, or one too many."""
+        while True:
+            client, times = next(iter(self._times.items()))
+            if len(self._times) <= self._most and now - times[-1] < self.window:
+                return
             del self._times[client]
 
 
 class JobSlot:
-    """A client's place among its active jobs, given back once by `release`."""
+    """A client's place among its active jobs, given back once.
 
-    def __init__(self, release: Callable[[], None]) -> None:
+    As a context manager it is given back at the end of the block, also when that
+    fails, unless `keep` left it to the job, which then calls `release`.
+    """
+
+    def __init__(self, release: Callable[[], None], lose: Callable[[], None]) -> None:
         self._release: Callable[[], None] | None = release
+        self._lose = lose
+        self._kept = False
         self._lock = threading.Lock()
+
+    def __enter__(self) -> Self:
+        """Return the place."""
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        """Give the place back, unless the block kept it."""
+        if not self._kept:
+            self.release()
+
+    def __del__(self) -> None:
+        """Give back a place its job dropped without `release`."""
+        if self._release is not None:
+            self._lose()
+
+    def keep(self) -> None:
+        """Hold the place past the end of the block: the job started and releases it."""
+        self._kept = True
 
     def release(self) -> None:
         """Give the place back when the job ended; again is without effect."""
@@ -87,25 +129,32 @@ class JobLimiter:
     """
 
     def __init__(self, limit: int) -> None:
-        if limit < 1:
-            raise ValueError("limit must be positive")
-        self.limit = limit
+        self.limit = _count("job_limit", limit)
         self._active: dict[Hashable, int] = {}
+        self._lost: deque[Hashable] = deque()
         self._lock = threading.Lock()
 
     def start(self, client: Hashable) -> JobSlot | None:
         """Take a place for a job of the client; None when it has none left."""
         with self._lock:
+            while self._lost:
+                self._end(self._lost.popleft())
             active = self._active.get(client, 0)
             if active >= self.limit:
                 return None
             self._active[client] = active + 1
-        return JobSlot(lambda: self._end(client))
+
+        def release() -> None:
+            with self._lock:
+                self._end(client)
+
+        # the garbage collector may run while this thread holds the lock: a lost place
+        # is noted without it
+        return JobSlot(release, lambda: self._lost.append(client))
 
     def _end(self, client: Hashable) -> None:
-        with self._lock:
-            left = self._active[client] - 1
-            if left:
-                self._active[client] = left
-            else:
-                del self._active[client]
+        left = self._active[client] - 1
+        if left:
+            self._active[client] = left
+        else:
+            del self._active[client]

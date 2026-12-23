@@ -37,6 +37,7 @@ CODES = (
     "io_error",
     "method_not_allowed",
     "missing_dependency",
+    "not_found",
     "rate_limited",
     "source_unavailable",
     "unauthorized",

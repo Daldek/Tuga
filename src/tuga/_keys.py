@@ -3,8 +3,9 @@
 A credential ``<name>`` of the tool ``<tool>`` is read from its fixed file,
 ``<config>/nogat/keys/<tool>-<name>.key``, and only without that file from the file the
 variable ``<TOOL>_<NAME>_KEY_FILE`` names. The variable ``<TOOL>_<NAME>_KEY``, which
-would hold the value itself, stops the start. A file that is there but cannot be used
-stops it too: a server never serves without the check its operator asked for.
+would hold the value itself, stops the start. A file that is there but cannot be used,
+and a ``_FILE`` variable that names none, stop it too: a server never serves without
+the check its operator asked for.
 """
 
 from __future__ import annotations
@@ -15,12 +16,21 @@ import re
 import stat
 import sys
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any, Literal, overload
 
 from tuga._errors import TugaError
 
-__all__ = ["Client", "ClientKeys", "client_keys", "config_dir", "credential"]
+__all__ = [
+    "Client",
+    "ClientKeys",
+    "CredentialSource",
+    "client_keys",
+    "config_dir",
+    "credential",
+    "credential_source",
+]
 
 _CLIENT = re.compile(r"^[a-z][a-z0-9-]*$")
 _KEY = re.compile(r"^[0-9a-f]{64}$")
@@ -49,17 +59,63 @@ def config_dir(environ: Mapping[str, str] | None = None) -> Path:
     return base / "nogat"
 
 
-def _read(
+@dataclass(frozen=True)
+class CredentialSource:
+    """Where a credential is read from, never the credential (DEV-18.6).
+
+    Attributes
+    ----------
+    files : tuple of (str, str)
+        The two places in their order: ``keys/<tool>-<name>.key`` and the variable
+        that names another file.
+    source : str, optional
+        The one of them it comes from; None without a file.
+    path : Path, optional
+        That file.
+    hidden : Path, optional
+        The file the variable names while the fixed one takes its place.
+    """
+
+    files: tuple[str, str]
+    source: str | None = None
+    path: Path | None = None
+    hidden: Path | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the credential's entry of ``config show --json``."""
+        return {
+            "state": "missing" if self.source is None else "present",
+            "files": list(self.files),
+            "source": self.source,
+            "hidden": self.hidden is not None,
+        }
+
+
+def credential_source(
     tool: str,
     name: str,
-    environ: Mapping[str, str] | None,
-    directory: Path | None,
+    *,
     variable: str | None = None,
-) -> tuple[Path, str] | None:
-    """Return the file a credential comes from and its text; None without one."""
+    environ: Mapping[str, str] | None = None,
+    directory: Path | None = None,
+) -> CredentialSource:
+    """Return where a credential comes from, without reading it.
+
+    Parameters
+    ----------
+    tool, name, variable, environ, directory
+        As in :func:`credential`; the clients' keys have the name ``front``.
+
+    Raises
+    ------
+    TugaError
+        When the value stands in the environment, the ``_FILE`` variable is blank or
+        the directory of the keys refuses.
+    """
     env = os.environ if environ is None else environ
     variable = variable or f"{tool}_{name}_KEY".upper().replace("-", "_")
-    fixed = (directory or config_dir(env)) / "keys" / f"{tool}-{name}.key"
+    keys = f"keys/{tool}-{name}.key"
+    fixed = (directory or config_dir(env)) / keys
     if env.get(variable, "").strip():
         raise TugaError(
             "validation_error",
@@ -67,21 +123,35 @@ def _read(
             f"file {variable}_FILE names, and unset {variable}",
             {"reason": "credential_in_environment", "variable": variable},
         )
-    named = env.get(f"{variable}_FILE", "").strip()
-    path = fixed
+    given = env.get(f"{variable}_FILE")
+    if given is not None and not given.strip():
+        raise TugaError(
+            "validation_error",
+            f"{variable}_FILE is set and names no file: name one or unset it",
+            {"reason": "key_file_unnamed", "variable": f"{variable}_FILE"},
+        )
+    named = Path(given.strip()).expanduser() if given is not None else None
+    files = (keys, f"{variable}_FILE")
     try:
-        if not _present(fixed):
-            if not named:
-                return None
-            path = Path(named).expanduser()
+        present = _present(fixed)
+    except OSError as error:
+        raise _unreadable(fixed, error) from None
+    if present:
+        return CredentialSource(
+            files, files[0], fixed, None if named == fixed else named
+        )
+    if named is not None:
+        return CredentialSource(files, files[1], named)
+    return CredentialSource(files)
+
+
+def _read(path: Path) -> str:
+    """Return the text of a key file only its owner, or its group, reads."""
+    try:
         mode = path.stat().st_mode
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
-        raise TugaError(
-            "io_error",
-            f"the key file {path} cannot be read: {type(error).__name__}",
-            {"reason": "key_file_unreadable", "path": str(path)},
-        ) from None  # a decoding error carries the file's bytes
+        raise _unreadable(path, error) from None  # a decoding error has the bytes
     if os.name == "posix" and mode & (stat.S_IRWXO | stat.S_IWGRP):
         raise TugaError(
             "io_error",
@@ -90,7 +160,15 @@ def _read(
         )
     if not text.strip():
         raise _malformed(path, "is empty")
-    return path, text
+    return text
+
+
+def _unreadable(path: Path, error: Exception) -> TugaError:
+    return TugaError(
+        "io_error",
+        f"the key file {path} cannot be read: {type(error).__name__}",
+        {"reason": "key_file_unreadable", "path": str(path)},
+    )
 
 
 def _present(path: Path) -> bool:
@@ -140,13 +218,14 @@ def credential(
     TugaError
         When the value stands in the environment or the file cannot be used.
     """
-    found = _read(tool, name, environ, directory, variable)
-    if found is None:
+    found = credential_source(
+        tool, name, variable=variable, environ=environ, directory=directory
+    )
+    if found.path is None:
         return None
-    path, text = found
-    lines = text.split()
+    lines = _read(found.path).split()
     if len(lines) != 1:
-        raise _malformed(path, "holds more than one value")
+        raise _malformed(found.path, "holds more than one value")
     return lines[0]
 
 
@@ -166,11 +245,19 @@ class Client:
 class ClientKeys:
     """The keys of a server's clients, in the order of their file.
 
-    Its ``repr`` names the clients only.
+    Its ``repr`` holds no key.
+
+    Attributes
+    ----------
+    names : tuple of str
+        The clients.
+    source : CredentialSource, optional
+        Where `client_keys` read them.
     """
 
     _entries: tuple[tuple[str, bytes], ...] = field(repr=False)
     names: tuple[str, ...] = ()
+    source: CredentialSource | None = None
 
     @classmethod
     def parse(cls, lines: Iterable[str], path: Path) -> ClientKeys:
@@ -212,9 +299,30 @@ class ClientKeys:
         return keys[-1].decode() if keys else None
 
 
+@overload
 def client_keys(
     tool: str,
     *,
+    required: Literal[True],
+    environ: Mapping[str, str] | None = None,
+    directory: Path | None = None,
+) -> ClientKeys: ...
+
+
+@overload
+def client_keys(
+    tool: str,
+    *,
+    required: bool = False,
+    environ: Mapping[str, str] | None = None,
+    directory: Path | None = None,
+) -> ClientKeys | None: ...
+
+
+def client_keys(
+    tool: str,
+    *,
+    required: bool = False,
     environ: Mapping[str, str] | None = None,
     directory: Path | None = None,
 ) -> ClientKeys | None:
@@ -225,6 +333,9 @@ def client_keys(
     tool : str
         The serving tool in lower case: the file is ``keys/<tool>-front.key``, else
         the one ``<TOOL>_FRONT_KEY_FILE`` names.
+    required : bool, optional
+        Whether a server without a key file must not start: one that listens beyond
+        its own computer.
     environ : Mapping, optional
         Environment to read; defaults to ``os.environ``.
     directory : Path, optional
@@ -233,10 +344,18 @@ def client_keys(
     Raises
     ------
     TugaError
-        When a key stands in the environment or the file cannot be used.
+        When a key stands in the environment, the file cannot be used or a required
+        one is missing.
     """
-    found = _read(tool, "front", environ, directory)
-    if found is None:
-        return None
-    path, text = found
-    return ClientKeys.parse(text.splitlines(), path)
+    found = credential_source(tool, "front", environ=environ, directory=directory)
+    if found.path is None:
+        if not required:
+            return None
+        raise TugaError(
+            "validation_error",
+            f"the server needs its clients' keys: put them in {found.files[0]} of the "
+            f"configuration directory or name their file in {found.files[1]}",
+            {"reason": "key_file_missing", "files": list(found.files)},
+        )
+    keys = ClientKeys.parse(_read(found.path).splitlines(), found.path)
+    return replace(keys, source=found)

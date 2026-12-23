@@ -39,15 +39,21 @@ app = Layer(
 )
 ```
 
-`gamma` is the serving tool. Put the layer inside the access log, so that its refusals
+`gamma` is the serving tool. A server that listens beyond its own computer asks for its
+clients' keys with `client_keys("gamma", required=True)`: without a key file it does not
+start. Put the layer inside the access log, so that its refusals
 are logged, and outside everything else. `client_keys`, `credential` and `Layer` raise
 `TugaError` when the server must not start: print its `message` and exit; it never
-holds a key.
+holds a key. A `_FILE` variable that is set and blank stops the start as well.
 
 | Key | Fixed file under `<config>/nogat/keys/` | Else the file named by |
 |---|---|---|
 | clients' keys | `gamma-front.key` | `GAMMA_FRONT_KEY_FILE` |
 | run key | `gamma-api.key` | `GAMMA_API_KEY_FILE` |
+
+`credential_source("gamma", "front").to_dict()` is the credential's entry of
+`config show --json` (Nogat DEV-18.6): its state, its two places, the one it comes from
+and whether the fixed file hides another. `ClientKeys.source` holds the same.
 
 The clients' file has one line per key: the client's name, a space and the key, 64
 lower-case hexadecimal digits (`openssl rand -hex 32`). A client stands on two lines
@@ -57,6 +63,7 @@ while its new key replaces the old. Mode `0600`, or `0640` for a container's gro
 |---|---|
 | `GET` or `HEAD` `/health` | the server's state, without a key and never limited |
 | `GET /api/v1/server` | the server's `nogat-server/1` |
+| a path with a control character (`%0A`) | `404 not_found`, before any other check |
 | key file, no key or an unknown one | `401 unauthorized`, `front_key_missing` or `front_key_invalid` |
 | key file, a keyed run | `403 forbidden`, `public_read_only` |
 | no key file, a keyed run without the right `X-API-Key` | `401 unauthorized`, `api_key_missing`, `api_key_invalid` or `api_key_not_configured` |
@@ -79,9 +86,13 @@ who = caller(scope)
 slot = who.start_job()
 if slot is None:
     return await who.job_limit_reached(scope)(scope, receive, send)
-# … and when the job ended, however it ended:
-slot.release()
+with slot:  # gives the place back if the job does not start
+    job = jobs.start(options)
+    job.slot = slot  # and in the job, however it ends: slot.release()
+    slot.keep()
 ```
+
+The job holds the slot: one that nothing refers to any more is given back.
 
 An answer of `problem` is English, or Polish for `Accept-Language: pl`: give its
 `message` and `hint` as `{"en": …, "pl": …}`.
@@ -90,22 +101,50 @@ An answer of `problem` is English, or Polish for `Accept-Language: pl`: give its
 
 `trusted_proxies` lists addresses, networks (`172.18.0.0/16`) and `unix`, every peer of
 a Unix socket; `127.0.0.1` by default. A host's name or `*` stops the start.
+`proxy_prefix=True` says that the proxy sets `X-Forwarded-Prefix`; without it the header
+is ignored.
 
 | Header | Taken from | Gives |
 |---|---|---|
 | `X-Forwarded-For` | a trusted proxy; never with a key file | the client: the right-most address that is no trusted proxy |
 | `X-Forwarded-Proto` | a trusted proxy; with a key file, a known key | the scheme, `http` or `https` |
-| `X-Forwarded-Prefix` | the same | the path the proxy serves the server under |
+| `X-Forwarded-Prefix` | a trusted proxy with `proxy_prefix=True`; with a key file, a known key | the path the proxy serves the server under |
 | `X-Forwarded-Host`, `Forwarded`, `X-Real-IP` | nobody | – |
 
 - A value that is malformed, or a repeated scheme or prefix, counts as absent. Left of a
   malformed entry of `X-Forwarded-For` nothing is believed.
 - The app sees the result in the scope's `client` and `scheme`, and of the headers only
   a scheme and a prefix that were taken.
-- The proxy sets or clears each of the three headers itself; one it passes on from its
-  client is believed too.
+- The proxy sets or clears each of the three headers itself: most pass on what their
+  client sent, and that would be believed too. The lines are below.
 - Switch the server's own handling off, or the address is read twice: uvicorn's is on by
   default (`proxy_headers=False`, `--no-proxy-headers`).
+
+Apache, for a server at the root of its host:
+
+```apache
+ProxyPreserveHost On
+RequestHeader unset X-Forwarded-For
+RequestHeader set X-Forwarded-Proto "https"
+RequestHeader unset X-Forwarded-Prefix
+ProxyPass "/" "http://127.0.0.1:8070/"
+```
+
+`mod_proxy_http` then adds the client's address as `X-Forwarded-For`. nginx:
+
+```nginx
+proxy_set_header Host $http_host;
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-Prefix "";
+```
+
+A proxy that serves the server under `/gamma` sets the prefix to `/gamma` in place of
+clearing it, and the server takes `proxy_prefix=True`.
+
+The layer is tried on uvicorn. A server that lets a request set `root_path` (Daphne's
+`Daphne-Root-Path`) is not supported, and neither is a `root_path` that only the app
+inside the layer knows (`FastAPI(root_path=…)`).
 
 Links and `Location` are relative; only OGC API's links are absolute:
 
@@ -119,9 +158,9 @@ absolute_link(scope, "/ogcapi/collections")  # https://<Host><prefix>/ogcapi/col
 
 `checks` names each dependency the server owns, its database or its store, by the
 `reason` of its failure. A check returns whether the dependency works, as a coroutine
-function if it waits, and limits its own time: every request for `/health` runs it. One
-that is false or raises answers `503` with that `reason`; the exception goes to the log
-only. Never check another tool or a provider.
+function if it waits (another runs in a thread), and limits its own time. Requests share
+one run, whose result is kept for a second. One that is false or raises answers `503`
+with that `reason`; the log gets the exception, once until the state changes. Never check another tool or a provider.
 
 A front gives `front_health` instead: from the name of the host asked for it returns
 `Health()`, or `Health("unreachable", retry_after=60)`, from its last refresh. It then

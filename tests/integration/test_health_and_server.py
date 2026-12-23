@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import threading
+import time
 from importlib.resources import files
 from typing import Any
 
@@ -12,6 +15,7 @@ from asgi_client import CLIENTS, OLD, SERVICE, App, ask, layer_of
 from jsonschema import Draft202012Validator
 
 from tuga import Health, Service, server_document
+from tuga._server import Checks
 
 SCHEMA = files("tuga") / "schemas" / "nogat" / "server-1.schema.json"
 VALIDATOR = Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
@@ -58,6 +62,93 @@ def test_a_dependency_that_fails_is_named_and_its_error_only_logged(
         "reason": "database_unavailable",
     }
     assert ("no route to db-7" in caplog.text) is (check is _raises)
+
+
+async def _at_once(layer: Any, count: int) -> list[int]:
+    """Send `count` requests for `/health` at one time; return their statuses."""
+
+    async def one() -> int:
+        got: list[Any] = []
+
+        async def send(message: Any) -> None:
+            got.append(message)
+
+        async def receive() -> Any:
+            return {}
+
+        scope = {"type": "http", "method": "GET", "path": "/health", "headers": []}
+        await layer(scope, receive, send)
+        return int(got[0]["status"])
+
+    return await asyncio.gather(*(one() for _ in range(count)))
+
+
+def test_requests_at_one_time_share_one_run_of_the_checks() -> None:
+    ran = 0
+
+    async def check() -> bool:
+        nonlocal ran
+        ran += 1
+        await asyncio.sleep(0.01)
+        return True
+
+    layer = layer_of(App(), checks={"database_unavailable": check})
+
+    async def main() -> list[int]:
+        return [*await _at_once(layer, 200), *await _at_once(layer, 5)]
+
+    assert asyncio.run(main()) == [200] * 205
+    assert ran == 1
+
+
+def test_a_check_that_blocks_holds_up_no_other_request() -> None:
+    let_go = threading.Event()
+
+    def check() -> bool:
+        return let_go.wait(10)
+
+    layer = layer_of(App(), checks={"database_unavailable": check})
+
+    async def main() -> list[int]:
+        health = asyncio.create_task(_at_once(layer, 3))
+        await asyncio.sleep(0.05)
+        assert not health.done()
+        let_go.set()  # reached at once only while the check runs elsewhere
+        return await health
+
+    began = time.monotonic()
+    assert asyncio.run(main()) == [200] * 3
+    assert time.monotonic() - began < 5
+
+
+def test_a_dependency_is_asked_again_and_logged_when_it_changes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    now = 0.0
+    works = False
+
+    async def check() -> bool:
+        if not works:
+            raise OSError("no route to db-7")
+        return True
+
+    checks = Checks({"database_unavailable": check}, clock=lambda: now)
+
+    async def main() -> list[str | None]:
+        nonlocal now, works
+        got = []
+        for second in range(6):
+            now, works = float(second), second >= 3
+            got.append((await checks.state()).reason)
+        return got
+
+    with caplog.at_level(logging.INFO, logger="tuga"):
+        reasons = asyncio.run(main())
+    assert reasons == ["database_unavailable"] * 3 + [None] * 3
+    assert [record.message for record in caplog.records] == [
+        "The check of database_unavailable failed",
+        "The check of database_unavailable passes again",
+    ]
 
 
 def test_a_mounted_server_answers_below_its_prefix() -> None:

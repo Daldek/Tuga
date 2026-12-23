@@ -17,11 +17,13 @@ All notable changes to Tuga. The format follows
   whether it may start a keyed run that only the request's body or query names.
 - `client_keys` and `credential` read key files in the order of Nogat DEV-13.1: the
   fixed file, then the one `<TOOL>_<NAME>_KEY_FILE` names; a key in the environment, a
-  file open to others or one that cannot be used stops the start.
+  file open to others or one that cannot be used, and a blank `_FILE` variable stop the
+  start, as does a missing file with `client_keys(required=True)`. `credential_source`
+  tells where a credential comes from (Nogat DEV-18.6).
 - `Layer(trusted_proxies=…)`: the client's address, the scheme and the prefix from
   `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Prefix` of a trusted proxy;
   with a key file the last two from an authenticated request, and no address (Nogat
-  AGI-6.9). The app gets no other header of a proxy. `absolute_link` builds the links of
+  AGI-6.9). Without one the prefix counts only with `proxy_prefix=True`. The app gets no other header of a proxy. `absolute_link` builds the links of
   OGC API; `X-Forwarded-Host` is never read.
 - `Layer(service=…, checks=…)` answers `/health` (Nogat AGI-6.11) and `/api/v1/server`,
   `nogat-server/1` (Nogat AGI-6.7). A front gives `front_health` and answers the
