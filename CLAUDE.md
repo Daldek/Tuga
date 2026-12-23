@@ -42,10 +42,15 @@ Python 3.12 or newer. Tests are offline. Coverage floor 80%.
 
 ```
 src/tuga/__init__.py        # the public API of the layer
+src/tuga/_layer.py          # Layer: key check, keyed runs, limits; Caller
+src/tuga/_keys.py           # key files, their order and what stops the start
+src/tuga/_limits.py         # requests in a window, active jobs
+src/tuga/_problems.py       # problem documents
+src/tuga/_errors.py         # TugaError, the error registry
 src/tuga/schemas/nogat/     # copies of Nogat's schemas and error registry
 scripts/                    # gate, commit check, interface snapshot
 interface/                  # the snapshot of the public interface, generated
-tests/{unit,contract}
+tests/{unit,integration,contract}
 ```
 
 ## Documentation map

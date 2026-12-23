@@ -5,8 +5,8 @@
 Tuga is a small Python library for developers of servers in the Nogat ecosystem. A
 server wraps its ASGI app in Tuga's layer and gets what every server of the
 ecosystem shares: clients' keys, limits per client, the trusted proxy, error
-documents and `/health`. Tuga itself has no command line and no server. It is at
-its beginning: the package installs, the layer is being written.
+documents and `/health`. Tuga itself has no command line and no server. The keys and
+the limits are here; the rest is being written.
 
 ## Installation
 
@@ -21,7 +21,7 @@ uv pip install "tuga @ git+https://github.com/Daldek/Tuga.git@develop"
 ## First use
 
 1. Install the package as above.
-2. Read in the [usage guide](https://github.com/Daldek/Tuga/blob/main/docs/USAGE.md) what the layer will give a server.
+2. Read in the [usage guide](https://github.com/Daldek/Tuga/blob/main/docs/USAGE.md) how a server takes the layer.
 3. Follow the [changelog](https://github.com/Daldek/Tuga/blob/main/CHANGELOG.md) for the first release.
 
 ## More

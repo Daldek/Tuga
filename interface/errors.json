@@ -1,0 +1,35 @@
+{
+  "errors": [
+    {
+      "code": "data_error",
+      "exit_code": 7,
+      "http_status": 500
+    },
+    {
+      "code": "forbidden",
+      "exit_code": 12,
+      "http_status": 403
+    },
+    {
+      "code": "io_error",
+      "exit_code": 9,
+      "http_status": 500
+    },
+    {
+      "code": "rate_limited",
+      "exit_code": null,
+      "http_status": 429
+    },
+    {
+      "code": "unauthorized",
+      "exit_code": null,
+      "http_status": 401
+    },
+    {
+      "code": "validation_error",
+      "exit_code": 2,
+      "http_status": 400
+    }
+  ],
+  "schema": "tuga-errors/1"
+}
