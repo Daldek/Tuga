@@ -1,0 +1,9 @@
+{
+  "exports": [
+    {
+      "name": "__version__",
+      "signature": "constant: builtins.str"
+    }
+  ],
+  "schema": "tuga-library/1"
+}
