@@ -44,6 +44,8 @@ def _address(text: str) -> Address | None:
     An IPv4 address that an IPv6 socket gives (``::ffff:192.0.2.1``) is that address.
     """
     text = text.strip()
+    if "%" in text:  # a zone is free text and of no use beyond its own link
+        return None
     node = _NODE.fullmatch(text)
     try:
         address = ip_address((node["six"] or node["four"] or "") if node else text)
@@ -57,7 +59,8 @@ def peer_of(scope: Mapping[str, Any]) -> Address | str:
     client = scope.get("client")
     if not client or not client[0]:
         return _UNIX
-    return _address(str(client[0])) or str(client[0])
+    host = str(client[0])
+    return _address(host.partition("%")[0]) or host
 
 
 def counted_as(client: Address | str) -> str:

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import gc
+import math
+from typing import Any
+
 import pytest
 
 from tuga._limits import JobLimiter, RateLimiter
@@ -30,6 +34,18 @@ def test_a_request_past_the_limit_waits_for_the_oldest_to_leave() -> None:
     assert rate.wait("a") == 11
 
 
+def test_the_client_seen_last_longest_ago_goes_when_there_are_too_many() -> None:
+    clock = Clock()
+    rate = RateLimiter(1, 60, clock, most=3)
+    for number, client in enumerate("abc"):
+        clock.now = number
+        assert rate.wait(client) == 0
+    assert rate.wait("a") > 0  # over its limit, and still known for it
+    assert rate.wait("d") == 0
+    assert set(rate._times) == {"a", "c", "d"}
+    assert rate.wait("a") > 0
+
+
 def test_an_idle_client_is_forgotten() -> None:
     clock = Clock()
     rate = RateLimiter(5, 60, clock)
@@ -56,7 +72,41 @@ def test_a_job_slot_is_given_back_once() -> None:
     assert "a" not in jobs._active
 
 
-@pytest.mark.parametrize(("limit", "window"), [(0, 60), (1, 0)])
-def test_a_limit_that_serves_nobody_is_refused(limit: int, window: float) -> None:
+def test_a_job_that_does_not_start_gives_its_place_back() -> None:
+    jobs = JobLimiter(1)
+    slot = jobs.start("a")
+    assert slot is not None
+    with pytest.raises(OSError, match="no worker"), slot:
+        raise OSError("no worker")
+    slot = jobs.start("a")
+    assert slot is not None
+    with slot:
+        slot.keep()
+    assert jobs.start("a") is None
+    slot.release()
+    assert jobs._active == {}
+
+
+def test_a_place_its_job_dropped_is_given_back() -> None:
+    jobs = JobLimiter(1)
+    slot = jobs.start("a")
+    assert slot is not None
+    slot.keep()
+    del slot
+    gc.collect()
+    assert jobs.start("a") is not None
+
+
+@pytest.mark.parametrize(
+    ("limit", "window"),
+    [(0, 60), (1, 0), (1, math.inf), (1, math.nan), (math.inf, 60), (1.5, 60)],
+)
+def test_a_limit_that_is_none_is_refused(limit: Any, window: float) -> None:
     with pytest.raises(ValueError, match="positive"):
         RateLimiter(limit, window)
+
+
+@pytest.mark.parametrize("limit", [0, math.inf, True])
+def test_a_job_limit_that_is_none_is_refused(limit: Any) -> None:
+    with pytest.raises(ValueError, match="job_limit"):
+        JobLimiter(limit)

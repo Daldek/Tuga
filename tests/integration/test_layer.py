@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Any
 
 import pytest
-from asgi_client import CLIENTS, NEW, OLD, TOOL, App, ask, layer_of
+from asgi_client import CLIENTS, NEW, OLD, SERVICE, TOOL, App, ask, layer_of
 
-from tuga import caller
+from tuga import Layer, caller
 
 
 def _reason(answer: tuple[int, dict[str, str], dict[str, Any]]) -> tuple[int, str, str]:
@@ -100,6 +101,57 @@ def test_a_head_of_a_keyed_route_is_the_run_its_get_is() -> None:
     )
     assert ask(layer, "/x", method="HEAD", key=OLD)[0] == 403
     assert app.scopes == []
+
+
+@pytest.mark.parametrize("clients", [None, CLIENTS])
+@pytest.mark.parametrize("char", ["\n", "\r", "\x00", "\x7f", "\x85"])
+def test_a_control_character_opens_no_keyed_route(clients: Any, char: str) -> None:
+    ran = []
+
+    async def router(scope: Any, receive: Any, send: Any) -> None:
+        # as Starlette up to 1.10 compiles a route: `$` matches before a last newline
+        if re.match(r"^/api/v1/store/sync$", scope["path"]):
+            ran.append(scope["path"])
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    layer = Layer(router, service=SERVICE, clients=clients, is_keyed_run=_keyed)
+    path = f"/api/v1/store/sync{char}"
+    for key in (None, OLD):
+        answer = ask(layer, path, method="POST", key=key)
+        assert _reason(answer) == (404, "not_found", "unknown_route")
+    assert ask(layer, f"/health{char}")[0] == 404
+    assert ran == []
+
+
+def test_a_websocket_with_a_control_character_is_closed() -> None:
+    app = App()
+    sent: list[Any] = []
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    async def receive() -> Any:
+        return {}
+
+    scope = {"type": "websocket", "path": "/live\n", "headers": []}
+    asyncio.run(layer_of(app)(scope, receive, send))
+    assert sent == [{"type": "websocket.close", "code": 1008}]
+    assert app.scopes == []
+
+
+def test_a_run_the_layer_checked_is_not_refused_when_the_server_asks_again() -> None:
+    app = App()
+    layer = layer_of(app, run_key="secret", is_keyed_run=_keyed)
+    ask(layer, "/api/v1/store/sync", method="POST", x_api_key="secret")
+    (scope,) = app.scopes
+    assert caller(scope).run_refused(scope) is None
+
+
+def test_with_a_key_file_no_run_key_reaches_the_app() -> None:
+    app = App()
+    ask(layer_of(app, clients=CLIENTS), key=OLD, x_api_key="secret", accept="x/y")
+    assert app.scopes[0]["headers"] == [(b"accept", b"x/y")]
 
 
 def test_a_keyed_run_only_the_server_can_tell_is_refused_alike() -> None:

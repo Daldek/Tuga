@@ -10,7 +10,15 @@ from __future__ import annotations
 
 from tuga._cache import NEVER, Provided, ProviderCache
 from tuga._errors import TugaError
-from tuga._keys import Client, ClientKeys, client_keys, config_dir, credential
+from tuga._keys import (
+    Client,
+    ClientKeys,
+    CredentialSource,
+    client_keys,
+    config_dir,
+    credential,
+    credential_source,
+)
 from tuga._layer import Caller, Layer, absolute_link, caller
 from tuga._limits import JobSlot
 from tuga._problems import Problem, problem
@@ -21,6 +29,7 @@ __all__ = [
     "Caller",
     "Client",
     "ClientKeys",
+    "CredentialSource",
     "Health",
     "JobSlot",
     "Layer",
@@ -35,6 +44,7 @@ __all__ = [
     "client_keys",
     "config_dir",
     "credential",
+    "credential_source",
     "problem",
     "server_document",
 ]

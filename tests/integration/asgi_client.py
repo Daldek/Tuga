@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from tuga import ClientKeys, Layer, Service, absolute_link, caller
+from tuga import ClientKeys, JobSlot, Layer, Service, absolute_link, caller
 
 OLD, NEW, TOOL = "a" * 64, "b" * 64, "c" * 64
 CLIENTS = ClientKeys.parse(
@@ -26,15 +26,18 @@ class App:
 
     def __init__(self) -> None:
         self.scopes: list[Any] = []
+        self.jobs: list[JobSlot] = []
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         self.scopes.append(scope)
         body = {}
         if scope["type"] == "http" and scope["path"] == "/api/v1/jobs":
             who = caller(scope)
-            if who.start_job() is None:
+            slot = who.start_job()
+            if slot is None:
                 await who.job_limit_reached(scope)(scope, receive, send)
                 return
+            self.jobs.append(slot)
         if scope["type"] == "http" and scope["path"].endswith("/ogcapi/"):
             body = {"href": absolute_link(scope, "/ogcapi/")}
         await send({"type": "http.response.start", "status": 200, "headers": []})

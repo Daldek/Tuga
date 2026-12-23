@@ -2,23 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import logging
+import math
+import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields
-from typing import Any
+from typing import Any, Final, cast
 
 __all__ = [
     "Check",
+    "Checks",
     "Health",
     "Service",
     "health_answer",
-    "run_checks",
     "server_document",
 ]
 
 _LOG = logging.getLogger(__name__)
+_KEPT_S: Final = 1.0
 
 Check = Callable[[], bool | Awaitable[bool]]
 
@@ -116,23 +120,63 @@ class Health:
     more: Mapping[str, Any] = field(default_factory=dict)
 
 
-async def run_checks(checks: Mapping[str, Check]) -> Health:
-    """Return the state the checks of a server's own dependencies give.
+class Checks:
+    """The checks of the dependencies a server owns, run at most once a second.
 
-    The first that is false or raises gives its name as the reason; the exception goes
-    to the server's log only.
+    ``/health`` is open and never limited: requests at one time share one run, and its
+    result is kept for `_KEPT_S`. A check that is no coroutine function runs in a
+    thread. The first that is false or raises gives its name as the reason; the log
+    gets it, with its exception, when that changes.
     """
-    for reason, check in checks.items():
-        try:
-            works = check()
-            if inspect.isawaitable(works):
-                works = await works
-        except Exception:
-            _LOG.exception("The check of %s failed", reason)
-            works = False
-        if not works:
-            return Health(reason)
-    return Health()
+
+    def __init__(
+        self, checks: Mapping[str, Check], clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self._checks = dict(checks)
+        self._clock = clock
+        self._running: asyncio.Task[Health] | None = None
+        self._until = -math.inf
+        self._state = Health()
+
+    async def state(self) -> Health:
+        """Return the state the checks give."""
+        if not self._checks or self._clock() < self._until:
+            return self._state
+        running = self._running
+        if (
+            running is None
+            or running.done()
+            or running.get_loop() is not asyncio.get_running_loop()
+        ):
+            running = self._running = asyncio.create_task(self._run())
+        return await asyncio.shield(running)
+
+    async def _run(self) -> Health:
+        failed, error = None, None
+        for reason, check in self._checks.items():
+            try:
+                works = await _asked(check)
+            except Exception as raised:
+                works, error = False, raised
+            if not works:
+                failed = reason
+                break
+        before, self._state = self._state.reason, Health(failed)
+        self._until = self._clock() + _KEPT_S
+        if failed is not None and failed != before:
+            _LOG.error("The check of %s failed", failed, exc_info=error)
+        elif failed is None and before is not None:
+            _LOG.warning("The check of %s passes again", before)
+        return self._state
+
+
+async def _asked(check: Check) -> bool:
+    works: bool | Awaitable[bool]
+    if inspect.iscoroutinefunction(check):
+        works = check()
+    else:
+        works = await asyncio.to_thread(cast(Callable[[], bool], check))
+    return bool(await works if inspect.isawaitable(works) else works)
 
 
 def health_answer(
