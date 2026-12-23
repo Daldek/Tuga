@@ -8,7 +8,8 @@ from typing import Any
 
 import pytest
 
-from tuga._limits import JobLimiter, RateLimiter
+from tuga import RateLimiter
+from tuga._limits import JobLimiter
 
 
 class Clock:
@@ -104,6 +105,11 @@ def test_a_place_its_job_dropped_is_given_back() -> None:
 def test_a_limit_that_is_none_is_refused(limit: Any, window: float) -> None:
     with pytest.raises(ValueError, match="positive"):
         RateLimiter(limit, window)
+
+
+def test_a_limiter_that_keeps_no_client_is_refused() -> None:
+    with pytest.raises(ValueError, match="most"):
+        RateLimiter(1, 60, most=0)
 
 
 @pytest.mark.parametrize("limit", [0, math.inf, True])

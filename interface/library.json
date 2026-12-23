@@ -45,6 +45,10 @@
       "signature": "class (sources: 'Mapping[str, float]', *, is_ok: 'Callable[[T], bool]', size: 'int' = 4096, clock: 'Callable[[], float]' = <builtins.builtin_function_or_method>)"
     },
     {
+      "name": "RateLimiter",
+      "signature": "class (limit: int, window: float, clock: collections.abc.Callable[[], float] = <builtins.builtin_function_or_method>, most: int = 20000)"
+    },
+    {
       "name": "Service",
       "signature": "class (*, tool: str, version: str, api: collections.abc.Mapping[str, str] = <dataclasses._HAS_DEFAULT_FACTORY_CLASS>, capabilities: collections.abc.Sequence[str] = (), ogcapi: str | None = None, gui: str | None = None, instance: collections.abc.Mapping[str, str] | None = None, terms: collections.abc.Mapping[str, str] | None = None, attribution: collections.abc.Sequence[str] | None = None, terms_notice: collections.abc.Sequence[str] | None = None, state: str | None = None)"
     },

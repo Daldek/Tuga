@@ -20,7 +20,7 @@ from tuga._keys import (
     credential_source,
 )
 from tuga._layer import Caller, Layer, absolute_link, caller
-from tuga._limits import JobSlot
+from tuga._limits import JobSlot, RateLimiter
 from tuga._problems import Problem, problem
 from tuga._server import Health, Service, server_document
 
@@ -36,6 +36,7 @@ __all__ = [
     "Problem",
     "Provided",
     "ProviderCache",
+    "RateLimiter",
     "Service",
     "TugaError",
     "__version__",

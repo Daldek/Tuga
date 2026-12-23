@@ -20,6 +20,8 @@ All notable changes to Tuga. The format follows
   file open to others or one that cannot be used, and a blank `_FILE` variable stop the
   start, as does a missing file with `client_keys(required=True)`. `credential_source`
   tells where a credential comes from (Nogat DEV-18.6).
+- `RateLimiter`, the layer's count of requests in a window, for a server with a limit of
+  its own for some of its requests.
 - `Layer(trusted_proxies=…)`: the client's address, the scheme and the prefix from
   `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Prefix` of a trusted proxy;
   with a key file the last two from an authenticated request, and no address (Nogat
