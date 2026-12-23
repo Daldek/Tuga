@@ -4,66 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 from typing import Any
 
 import pytest
+from asgi_client import CLIENTS, NEW, OLD, TOOL, App, ask, layer_of
 
-from tuga import ClientKeys, Layer, caller
-
-OLD, NEW, TOOL = "a" * 64, "b" * 64, "c" * 64
-CLIENTS = ClientKeys.parse(
-    [f"latarnik {OLD}", f"latarnik {NEW}", f"meteorolog {TOOL}"], Path("test.key")
-)
-
-
-class App:
-    """Answers 200 and keeps the scopes it got; `/jobs` starts a job."""
-
-    def __init__(self) -> None:
-        self.scopes: list[Any] = []
-
-    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        self.scopes.append(scope)
-        if scope["type"] == "http" and scope["path"] == "/api/v1/jobs":
-            who = caller(scope)
-            if who.start_job() is None:
-                await who.job_limit_reached(scope)(scope, receive, send)
-                return
-        await send({"type": "http.response.start", "status": 200, "headers": []})
-        await send({"type": "http.response.body", "body": b"{}"})
-
-
-def _ask(
-    layer: Layer,
-    path: str = "/api/v1/data",
-    *,
-    method: str = "GET",
-    key: str | None = None,
-    address: str = "192.0.2.1",
-    **more: str,
-) -> tuple[int, dict[str, str], dict[str, Any]]:
-    headers = {name.replace("_", "-"): value for name, value in more.items()}
-    if key is not None:
-        headers["authorization"] = f"Bearer {key}"
-    scope = {
-        "type": "http",
-        "method": method,
-        "path": path,
-        "client": (address, 5),
-        "headers": [(n.encode(), v.encode("latin-1")) for n, v in headers.items()],
-    }
-    sent: list[Any] = []
-
-    async def receive() -> Any:
-        return {"type": "http.request", "body": b""}
-
-    async def send(message: Any) -> None:
-        sent.append(message)
-
-    asyncio.run(layer(scope, receive, send))
-    answered = {n.decode(): v.decode() for n, v in sent[0]["headers"]}
-    return sent[0]["status"], answered, json.loads(sent[1]["body"] or b"{}")
+from tuga import caller
 
 
 def _reason(answer: tuple[int, dict[str, str], dict[str, Any]]) -> tuple[int, str, str]:
@@ -88,7 +34,7 @@ def test_a_request_without_a_known_key_is_refused(
     headers: dict[str, str], reason: str
 ) -> None:
     app = App()
-    answer = _ask(Layer(app, clients=CLIENTS), **headers)
+    answer = ask(layer_of(app, clients=CLIENTS), **headers)
     assert _reason(answer) == (401, "unauthorized", reason)
     assert answer[1]["www-authenticate"] == "Bearer"
     assert OLD not in json.dumps(answer)
@@ -111,7 +57,7 @@ def test_two_keys_in_one_request_are_no_key() -> None:
     async def receive() -> Any:
         return {}
 
-    asyncio.run(Layer(app, clients=CLIENTS)(scope, receive, send))
+    asyncio.run(layer_of(app, clients=CLIENTS)(scope, receive, send))
     assert sent[0]["status"] == 401
     assert app.scopes == []
 
@@ -121,7 +67,7 @@ def test_two_keys_in_one_request_are_no_key() -> None:
 )
 def test_the_app_learns_the_client_and_never_its_key(key: str, name: str) -> None:
     app = App()
-    status, _, _ = _ask(Layer(app, clients=CLIENTS), key=key, accept="x/y")
+    status, _, _ = ask(layer_of(app, clients=CLIENTS), key=key, accept="x/y")
     assert status == 200
     (scope,) = app.scopes
     assert caller(scope).client.name == name
@@ -131,14 +77,16 @@ def test_the_app_learns_the_client_and_never_its_key(key: str, name: str) -> Non
 
 @pytest.mark.parametrize("path", ["/", "/api/admin/status", "/ogcapi/", "/healthy"])
 def test_no_path_is_outside_the_check(path: str) -> None:
-    assert _ask(Layer(App(), clients=CLIENTS), path)[0] == 401
+    assert ask(layer_of(App(), clients=CLIENTS), path)[0] == 401
 
 
 def test_health_needs_no_key_and_is_not_limited() -> None:
-    layer = Layer(App(), clients=CLIENTS, request_limit=1)
-    assert [_ask(layer, "/health")[0] for _ in range(3)] == [200] * 3
-    assert _ask(layer, "/health", method="HEAD")[0] == 200
-    assert _ask(layer, "/health", method="POST")[0] == 401
+    layer = layer_of(App(), clients=CLIENTS, request_limit=1)
+    assert [ask(layer, "/health")[0] for _ in range(3)] == [200] * 3
+    assert ask(layer, "/health", method="HEAD")[0] == 200
+    status, headers, body = ask(layer, "/health", method="POST")
+    assert (status, body["code"]) == (405, "method_not_allowed")
+    assert headers["allow"] == "GET, HEAD"
 
 
 def _keyed(method: str, path: str) -> bool:
@@ -147,18 +95,18 @@ def _keyed(method: str, path: str) -> bool:
 
 def test_a_head_of_a_keyed_route_is_the_run_its_get_is() -> None:
     app = App()
-    layer = Layer(
+    layer = layer_of(
         app, clients=CLIENTS, is_keyed_run=lambda m, p: (m, p) == ("GET", "/x")
     )
-    assert _ask(layer, "/x", method="HEAD", key=OLD)[0] == 403
+    assert ask(layer, "/x", method="HEAD", key=OLD)[0] == 403
     assert app.scopes == []
 
 
 def test_a_keyed_run_only_the_server_can_tell_is_refused_alike() -> None:
     app = App()
-    _ask(Layer(app, clients=CLIENTS, run_key="secret"), key=OLD, x_api_key="secret")
-    _ask(Layer(app, run_key="secret"), x_api_key="wrong")
-    _ask(Layer(app, run_key="secret"), x_api_key="secret")
+    ask(layer_of(app, clients=CLIENTS, run_key="secret"), key=OLD, x_api_key="secret")
+    ask(layer_of(app, run_key="secret"), x_api_key="wrong")
+    ask(layer_of(app, run_key="secret"), x_api_key="secret")
     front, wrong, right = [caller(s).run_refused(s) for s in app.scopes]
     assert front is not None
     assert wrong is not None
@@ -169,9 +117,9 @@ def test_a_keyed_run_only_the_server_can_tell_is_refused_alike() -> None:
 
 def test_a_front_runs_nothing_that_needs_the_servers_key() -> None:
     app = App()
-    layer = Layer(app, clients=CLIENTS, run_key="secret", is_keyed_run=_keyed)
+    layer = layer_of(app, clients=CLIENTS, run_key="secret", is_keyed_run=_keyed)
     run = {"path": "/api/v1/store/sync", "method": "POST", "key": OLD}
-    answer = _ask(layer, **run, x_api_key="secret")
+    answer = ask(layer, **run, x_api_key="secret")
     assert _reason(answer) == (403, "forbidden", "public_read_only")
     assert app.scopes == []
 
@@ -188,49 +136,50 @@ def test_a_front_runs_nothing_that_needs_the_servers_key() -> None:
 def test_without_a_front_a_keyed_run_needs_the_servers_key(
     run_key: str | None, sent: dict[str, str], reason: str
 ) -> None:
-    layer = Layer(App(), run_key=run_key, is_keyed_run=_keyed)
-    answer = _ask(layer, "/api/v1/store/sync", method="POST", **sent)
+    layer = layer_of(App(), run_key=run_key, is_keyed_run=_keyed)
+    answer = ask(layer, "/api/v1/store/sync", method="POST", **sent)
     assert _reason(answer) == (401, "unauthorized", reason)
 
 
 def test_the_servers_key_runs_and_reaches_no_app() -> None:
     app = App()
-    layer = Layer(app, run_key="secret", is_keyed_run=_keyed)
-    run = _ask(layer, "/api/v1/store/sync", method="POST", x_api_key="secret")
+    layer = layer_of(app, run_key="secret", is_keyed_run=_keyed)
+    run = ask(layer, "/api/v1/store/sync", method="POST", x_api_key="secret")
     assert run[0] == 200
     assert "secret" not in repr(app.scopes)
 
 
 def test_a_key_past_its_limit_waits_and_others_do_not() -> None:
-    layer = Layer(App(), clients=CLIENTS, request_limit=2)
-    assert [_ask(layer, key=OLD)[0] for _ in range(2)] == [200, 200]
-    answer = _ask(layer, key=OLD)
+    layer = layer_of(App(), clients=CLIENTS, request_limit=2)
+    assert [ask(layer, key=OLD)[0] for _ in range(2)] == [200, 200]
+    answer = ask(layer, key=OLD)
     assert _reason(answer) == (429, "rate_limited", "request_limit")
     assert 1 <= int(answer[1]["retry-after"]) <= 60
-    assert _ask(layer, key=TOOL)[0] == 200
+    assert ask(layer, key=TOOL)[0] == 200
 
 
 def test_without_a_front_each_address_is_a_client() -> None:
-    layer = Layer(App(), request_limit=1)
-    asked = [_ask(layer, address=a)[0] for a in ("192.0.2.1", "192.0.2.1", "192.0.2.2")]
+    layer = layer_of(App(), request_limit=1)
+    asked = [ask(layer, address=a)[0] for a in ("192.0.2.1", "192.0.2.1", "192.0.2.2")]
     assert asked == [200, 429, 200]
 
 
 def test_a_third_job_of_a_client_is_refused() -> None:
-    layer = Layer(App(), clients=CLIENTS)
+    layer = layer_of(App(), clients=CLIENTS)
     jobs = {"path": "/api/v1/jobs", "method": "POST"}
-    asked = [_ask(layer, **jobs, key=OLD) for _ in range(3)]
+    asked = [ask(layer, **jobs, key=OLD) for _ in range(3)]
     assert [status for status, _, _ in asked] == [200, 200, 429]
     assert _reason(asked[2]) == (429, "rate_limited", "job_limit")
-    assert _ask(layer, **jobs, key=TOOL)[0] == 200
+    assert ask(layer, **jobs, key=TOOL)[0] == 200
 
 
 def test_a_problem_speaks_polish_to_who_asks() -> None:
-    layer = Layer(App(), clients=CLIENTS)
-    _, headers, body = _ask(layer, accept_language="pl-PL,en;q=0.5")
+    layer = layer_of(App(), clients=CLIENTS)
+    _, headers, body = ask(layer, accept_language="pl-PL,en;q=0.5")
     assert headers["content-language"] == "pl"
     assert body["title"] == "Wymagane uwierzytelnienie"
-    _, headers, body = _ask(layer, accept_language="de,pl;q=0.5")
+    assert body["detail"] == "Żądanie nie zawiera klucza klienta"
+    _, headers, body = ask(layer, accept_language="de,pl;q=0.5")
     assert (headers["content-language"], body["title"]) == (
         "en",
         "Authentication required",
@@ -244,7 +193,7 @@ def test_a_mounted_app_is_checked_below_its_prefix() -> None:
         seen.append(path)
         return False
 
-    layer = Layer(App(), is_keyed_run=keyed)
+    layer = layer_of(App(), is_keyed_run=keyed)
     scope: dict[str, Any] = {
         "type": "http",
         "method": "GET",
@@ -262,7 +211,7 @@ def test_a_mounted_app_is_checked_below_its_prefix() -> None:
 
 def test_a_websocket_without_a_key_is_closed_and_a_lifespan_passes() -> None:
     app = App()
-    layer = Layer(app, clients=CLIENTS)
+    layer = layer_of(app, clients=CLIENTS)
     sent: list[Any] = []
 
     async def send(message: Any) -> None:
@@ -286,7 +235,7 @@ def test_a_connection_the_layer_does_not_know_never_passes() -> None:
 
     scope = {"type": "webtransport", "path": "/health", "headers": []}
     with pytest.raises(ValueError, match="webtransport"):
-        asyncio.run(Layer(app, clients=CLIENTS)(scope, nothing, nothing))
+        asyncio.run(layer_of(app, clients=CLIENTS)(scope, nothing, nothing))
     assert app.scopes == []
 
 

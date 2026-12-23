@@ -12,8 +12,8 @@ command line, no server and no settings of its own.
 
 | Module | Holds | State |
 |---|---|---|
-| `tuga` | the layer around an ASGI app: clients' keys, the run key, limits, error documents | here |
-| `tuga` | the trusted proxy, `/health`, `nogat-server/1`, the cache of providers' answers | not yet |
+| `tuga` | the layer around an ASGI app: clients' keys, the run key, limits, the trusted proxy, `/health`, `nogat-server/1`, error documents | here |
+| `tuga` | the cache of providers' answers | not yet |
 | `tuga.client` | the client with which a front or a tool calls a tool's server | not yet |
 | `tuga.testing` | the conformance suite a server runs against itself | not yet |
 
@@ -23,21 +23,24 @@ The rules these parts carry out are the standard's:
 ## Taking the layer
 
 ```python
-from tuga import Layer, client_keys, credential
+from tuga import Layer, Service, client_keys, credential
 
 app = Layer(
     app,
+    service=Service(tool="gamma", version=__version__, capabilities=["series"]),
     clients=client_keys("gamma"),
     run_key=credential("gamma", "api"),
     is_keyed_run=lambda method, path: (method, path) in KEYED_RUNS,
     request_limit=300,
     request_window=60,
     job_limit=2,
+    trusted_proxies="127.0.0.1",
+    checks={"database_unavailable": database_answers},
 )
 ```
 
 `gamma` is the serving tool. Put the layer inside the access log, so that its refusals
-are logged, and outside everything else. `client_keys` and `credential` raise
+are logged, and outside everything else. `client_keys`, `credential` and `Layer` raise
 `TugaError` when the server must not start: print its `message` and exit; it never
 holds a key.
 
@@ -52,7 +55,8 @@ while its new key replaces the old. Mode `0600`, or `0640` for a container's gro
 
 | Request | Answer |
 |---|---|
-| `GET /health` | passes, never limited |
+| `GET` or `HEAD` `/health` | the server's state, without a key and never limited |
+| `GET /api/v1/server` | the server's `nogat-server/1` |
 | key file, no key or an unknown one | `401 unauthorized`, `front_key_missing` or `front_key_invalid` |
 | key file, a keyed run | `403 forbidden`, `public_read_only` |
 | no key file, a keyed run without the right `X-API-Key` | `401 unauthorized`, `api_key_missing`, `api_key_invalid` or `api_key_not_configured` |
@@ -75,6 +79,51 @@ if slot is None:
 # … and when the job ended, however it ended:
 slot.release()
 ```
+
+An answer of `problem` is English, or Polish for `Accept-Language: pl`: give its
+`message` and `hint` as `{"en": …, "pl": …}`.
+
+### Behind a proxy
+
+`trusted_proxies` lists addresses, networks (`172.18.0.0/16`) and `unix`, every peer of
+a Unix socket; `127.0.0.1` by default. A host's name or `*` stops the start.
+
+| Header | Taken from | Gives |
+|---|---|---|
+| `X-Forwarded-For` | a trusted proxy; never with a key file | the client: the right-most address that is no trusted proxy |
+| `X-Forwarded-Proto` | a trusted proxy; with a key file, a known key | the scheme, `http` or `https` |
+| `X-Forwarded-Prefix` | the same | the path the proxy serves the server under |
+| `X-Forwarded-Host`, `Forwarded`, `X-Real-IP` | nobody | – |
+
+- A value that is malformed, or a repeated scheme or prefix, counts as absent. Left of a
+  malformed entry of `X-Forwarded-For` nothing is believed.
+- The app sees the result in the scope's `client` and `scheme`, and of the headers only
+  a scheme and a prefix that were taken.
+- The proxy sets or clears each of the three headers itself; one it passes on from its
+  client is believed too.
+- Switch the server's own handling off, or the address is read twice: uvicorn's is on by
+  default (`proxy_headers=False`, `--no-proxy-headers`).
+
+Links and `Location` are relative; only OGC API's links are absolute:
+
+```python
+from tuga import absolute_link
+
+absolute_link(scope, "/ogcapi/collections")  # https://<Host><prefix>/ogcapi/collections
+```
+
+### Health and the server's document
+
+`checks` names each dependency the server owns, its database or its store, by the
+`reason` of its failure. A check returns whether the dependency works, as a coroutine
+function if it waits, and limits its own time: every request for `/health` runs it. One
+that is false or raises answers `503` with that `reason`; the exception goes to the log
+only. Never check another tool or a provider.
+
+A front gives `front_health` instead: from the name of the host asked for it returns
+`Health()`, or `Health("unreachable", retry_after=60)`, from its last refresh. It then
+answers `/api/v1/server` itself, with `server_document` and one `Service` for each
+service of the deployment.
 
 ## Schemas
 
