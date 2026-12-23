@@ -7,8 +7,8 @@ server wraps its ASGI app in Tuga's layer and gets what every server of the
 ecosystem shares: clients' keys, limits per client, the trusted proxy, error
 documents and `/health`. Its cache keeps the answers of data providers as
 long as their terms allow, and its client calls another tool's server with the caller's
-own key. Tuga itself has no command line and no server. The conformance suite is being
-written.
+own key. Its conformance suite checks a server against the rules in the server's own
+tests. Tuga itself has no command line and no server.
 
 ## Installation
 
