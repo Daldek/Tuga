@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import gc
 import math
+import time
+import weakref
 from typing import Any
 
 import pytest
 
-from tuga import RateLimiter
+from tuga import RateLimiter, _limits
 from tuga._limits import JobLimiter
 
 
@@ -54,6 +56,43 @@ def test_an_idle_client_is_forgotten() -> None:
     clock.now = 61
     rate.wait("here")
     assert set(rate._times) == {"here"}
+
+
+def test_an_idle_client_is_forgotten_without_another_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_limits, "_SWEEP_S", 0.01)
+    rate = RateLimiter(5, 0.2)
+    rate.wait("first")
+    time.sleep(0.1)
+    rate.wait("second")  # its window ends after the first sweep
+    assert set(rate._times) == {"first", "second"}
+    end = time.monotonic() + 10
+    while rate._times and time.monotonic() < end:
+        time.sleep(0.01)
+    assert not rate._times
+    assert rate._sweeper is None  # no thread is left without a client
+
+
+def test_a_sweep_leaves_the_requests_of_an_active_client() -> None:
+    clock = Clock()
+    rate = RateLimiter(1, 600, clock)
+    rate.wait("gone")
+    clock.now = 300
+    rate.wait("here")
+    clock.now = 600
+    rate._sweep()
+    assert set(rate._times) == {"here"}
+    assert rate.wait("here") == 300
+
+
+def test_the_thread_of_a_sweep_keeps_no_limiter() -> None:
+    rate = RateLimiter(1, 600)
+    rate.wait("a")
+    left = weakref.ref(rate)
+    del rate
+    gc.collect()
+    assert left() is None
 
 
 def test_a_job_slot_is_given_back_once() -> None:

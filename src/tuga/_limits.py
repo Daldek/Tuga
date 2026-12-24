@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import threading
 import time
+import weakref
 from collections import OrderedDict, deque
 from collections.abc import Callable, Hashable
 from typing import Final, Self
@@ -12,6 +14,7 @@ from typing import Final, Self
 __all__ = ["JobLimiter", "JobSlot", "RateLimiter"]
 
 _CLIENTS: Final = 20_000  # of the window, about 20 MB; far above a server's real ones
+_SWEEP_S: Final = 1.0  # the shortest time between two sweeps of a limiter
 
 
 def _count(name: str, limit: int) -> int:
@@ -24,10 +27,11 @@ class RateLimiter:
     """At most ``limit`` requests of a client in any ``window`` seconds.
 
     `Layer` has one for all requests; a server with a limit of its own for some of
-    them makes another. Its clients are in memory only: one without a request in the
-    window is forgotten, and beyond ``most`` clients (20 000) the one whose last request
-    is the oldest. `wait` returns at once and may be called from an event loop and from
-    threads at one time.
+    them makes another. Its clients are in memory only: one is forgotten a window after
+    its last request, a second late at most, also when no other request comes (a daemon
+    thread wakes for it); beyond ``most`` clients (20 000) the one whose last request is
+    the oldest goes. `wait` returns at once and may be called from an event loop and
+    from threads at one time.
 
     Parameters
     ----------
@@ -62,6 +66,7 @@ class RateLimiter:
         self._most = _count("most", most)
         self._times: OrderedDict[Hashable, deque[float]] = OrderedDict()
         self._lock = threading.Lock()
+        self._sweeper: threading.Timer | None = None
 
     def wait(self, client: Hashable) -> int:
         """Count a request; return 0, or the seconds to wait when it is over the limit.
@@ -90,15 +95,46 @@ class RateLimiter:
                 return max(1, math.ceil(times[0] + self.window - now))
             times.append(now)
             self._forget(now)
+            if self._sweeper is None or not self._sweeper.is_alive():  # after a fork
+                self._sweep_later(now)
             return 0
 
     def _forget(self, now: float) -> None:
         """Drop the clients at the front that are idle, or one too many."""
-        while True:
+        while self._times:
             client, times = next(iter(self._times.items()))
             if len(self._times) <= self._most and now - times[-1] < self.window:
                 return
             del self._times[client]
+
+    def _sweep_later(self, now: float) -> None:
+        """Wake a thread when the window of the client at the front ends."""
+        times = next(iter(self._times.values()))
+        due = max(times[-1] + self.window - now, _SWEEP_S)
+        due = min(due, threading.TIMEOUT_MAX)
+        sweeper = threading.Timer(due, _sweep, (weakref.ref(self),))
+        sweeper.daemon = True
+        # no thread starts while the interpreter ends or the system has none to give:
+        # the request is served, and the next one tries again
+        with contextlib.suppress(RuntimeError):
+            sweeper.start()
+            self._sweeper = sweeper
+
+    def _sweep(self) -> None:
+        """Forget the idle clients, and wake again while any is left."""
+        with self._lock:
+            self._sweeper = None
+            now = self._clock()
+            self._forget(now)
+            if self._times:
+                self._sweep_later(now)
+
+
+def _sweep(limiter: weakref.ref[RateLimiter]) -> None:
+    """Sweep a limiter that is still in use: the thread keeps none alive."""
+    found = limiter()
+    if found is not None:
+        found._sweep()
 
 
 class JobSlot:
