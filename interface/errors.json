@@ -1,0 +1,55 @@
+{
+  "errors": [
+    {
+      "code": "data_error",
+      "exit_code": 7,
+      "http_status": 500
+    },
+    {
+      "code": "forbidden",
+      "exit_code": 12,
+      "http_status": 403
+    },
+    {
+      "code": "io_error",
+      "exit_code": 9,
+      "http_status": 500
+    },
+    {
+      "code": "method_not_allowed",
+      "exit_code": null,
+      "http_status": 405
+    },
+    {
+      "code": "missing_dependency",
+      "exit_code": 6,
+      "http_status": 503
+    },
+    {
+      "code": "not_found",
+      "exit_code": 3,
+      "http_status": 404
+    },
+    {
+      "code": "rate_limited",
+      "exit_code": null,
+      "http_status": 429
+    },
+    {
+      "code": "source_unavailable",
+      "exit_code": 5,
+      "http_status": 502
+    },
+    {
+      "code": "unauthorized",
+      "exit_code": null,
+      "http_status": 401
+    },
+    {
+      "code": "validation_error",
+      "exit_code": 2,
+      "http_status": 400
+    }
+  ],
+  "schema": "tuga-errors/1"
+}
