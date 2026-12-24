@@ -24,7 +24,8 @@ documentation: [README.md](README.md). Nogat standard 1.12 (in preparation):
   `tuga.testing` httpx and jsonschema
   ([ADR-0001](docs/decisions/0001-one-library-for-the-servers-shared-layer.md)).
 - Never edit Nogat's copies, `src/tuga/schemas/nogat/*` and `scripts/nogat_interface.py`
-  (DEV-15.6); copy them again and update `src/tuga/schemas/nogat/README.md`.
+  (DEV-15.6): a Nogat checkout's `uv run scripts/ecosystem.py sync Tuga` writes them and
+  their list, `src/tuga/schemas/nogat/README.md`.
 - `interface/` is generated: `uv run scripts/generate_interface.py`; the gate fails while
   it is stale (`tests/contract/test_interface.py`).
 - Code, docstrings, commits and docs are English (DEV-2.1).

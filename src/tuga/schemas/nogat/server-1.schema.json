@@ -50,7 +50,7 @@
           "minLength": 1
         },
         "api": {
-          "description": "Each served major of the API and its base: `{\"1\": \"/api/v1\"}` for the service of the document's own host, absolute for a service on another host, `/<tool>/api/v1` for a second computation that a GUI's page calls on the GUI's host; a new major is listed beside the old one while both are served",
+          "description": "Each served major of the API and its base: for the service of the document's own host relative to the document, `{\"1\": \"../v1\"}`, so that it reads right behind any prefix, absolute for a service on another host, `../../<tool>/api/v1` for a second computation that a GUI's page calls on the GUI's host; a new major is listed beside the old one while both are served",
           "type": "object",
           "minProperties": 1,
           "propertyNames": {"pattern": "^[1-9][0-9]*$"},
@@ -109,9 +109,9 @@
         {
           "tool": "obserwator",
           "version": "3.6.0",
-          "api": {"1": "/api/v1"},
+          "api": {"1": "../v1"},
           "capabilities": ["stations", "current", "series", "hec-table"],
-          "ogcapi": "/ogcapi/",
+          "ogcapi": "../../ogcapi/",
           "instance": {"title": "Obserwator", "featured_provider": "imgw"},
           "attribution": [
             "Źródłem pochodzenia danych jest Instytut Meteorologii i Gospodarki Wodnej – Państwowy Instytut Badawczy"
@@ -130,11 +130,11 @@
         {
           "tool": "obserwator",
           "version": "3.6.0",
-          "api": {"1": "/api/v1"},
+          "api": {"1": "../v1"},
           "capabilities": ["stations", "current", "series"],
-          "ogcapi": "/ogcapi/",
-          "gui": "/",
-          "terms": {"url": "/terms.html", "version": "1.1"},
+          "ogcapi": "../../ogcapi/",
+          "gui": "../../",
+          "terms": {"url": "../../terms.html", "version": "1.1"},
           "state": "ok"
         },
         {
