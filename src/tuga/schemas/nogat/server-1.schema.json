@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Daldek/Nogat/schemas/exchange/server-1.schema.json",
+  "title": "nogat-server/1",
+  "description": "What a server serves, at `GET /api/v1/server` of a tool's own server and of every host of a front such as Latarnik alike, so that a client needs one address and one request (AGI-6.7, ECO-094, ECO-120): one entry in `services` on a tool's own server; on a front one per service of the deployment, from its last refresh, the entry of the host's own GUI first with references relative to the document and the others absolute, every entry absolute on the front's own address, which serves no GUI. A client uses the services whose `tool` it knows and an `api` major it speaks, skips the rest and refuses a known service with no such major, naming both versions; a capability absent from `capabilities` is not served. Projects copy this file like schemas/agent/ (ECO-050). Unknown fields are allowed: adding optional fields keeps the version (AGI-4.1).",
+  "type": "object",
+  "required": ["schema", "services"],
+  "properties": {
+    "schema": {"const": "nogat-server/1"},
+    "services": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/service"}
+    },
+    "release_set": {
+      "description": "Latarnik only: the release set its services were verified as (REL §6), e.g. `v0.3.0`",
+      "type": "string",
+      "minLength": 1
+    },
+    "flows": {
+      "description": "Latarnik only: the names of the flows that `GET /api/v1/flows` describes",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    }
+  },
+  "$defs": {
+    "reference": {
+      "description": "A URL reference: relative to the document's own address for a service on the same host, absolute for one on another host",
+      "type": "string",
+      "format": "uri-reference",
+      "minLength": 1
+    },
+    "lines": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1}
+    },
+    "service": {
+      "type": "object",
+      "required": ["tool", "version", "api", "capabilities"],
+      "properties": {
+        "tool": {
+          "description": "The project in lower case as `<project>` of the standard, `latarnik` for Latarnik's own entry",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "version": {
+          "description": "The version of the service's package, as its `/health` reports it",
+          "type": "string",
+          "minLength": 1
+        },
+        "api": {
+          "description": "Each served major of the API and its base: for the service of the document's own host relative to the document, `{\"1\": \"../v1\"}`, so that it reads right behind any prefix, absolute for a service on another host, `../../<tool>/api/v1` for a second computation that a GUI's page calls on the GUI's host; a new major is listed beside the old one while both are served",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[1-9][0-9]*$"},
+          "additionalProperties": {"$ref": "#/$defs/reference"}
+        },
+        "capabilities": {
+          "description": "What the service serves, in the tool's own words (Obserwator: `stations`, `current`, `series`, `hec-table`, `hec-dss`, `analyses`; Kartograf: `catalog`, its command catalog and the queries without paths, `plan`, the plans of its data commands, `script`, `script generate`), each only when served; a client hides what is absent",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"}
+        },
+        "ogcapi": {
+          "description": "The landing page of the service's OGC API, where it serves one",
+          "$ref": "#/$defs/reference"
+        },
+        "gui": {
+          "description": "The GUI a front serves for the service, where it serves one; absent on a tool's own server",
+          "$ref": "#/$defs/reference"
+        },
+        "instance": {
+          "description": "The deployment as its operator describes it (Obserwator's `[obserwator.instance]`): the title shown to a person and the featured provider",
+          "type": "object",
+          "properties": {
+            "title": {"type": "string", "minLength": 1},
+            "featured_provider": {"type": "string", "minLength": 1}
+          }
+        },
+        "terms": {
+          "description": "The regulamin the front serves with the service's GUI and its version (REL-1.4), which a client confirms once per server and version before any data request; absent on a tool's own server and where the front serves none",
+          "type": "object",
+          "required": ["url", "version"],
+          "properties": {
+            "url": {"$ref": "#/$defs/reference"},
+            "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$"}
+          }
+        },
+        "attribution": {
+          "description": "The attribution lines of the providers the service serves (DEV-20.6), in the order of DEV-20.4",
+          "$ref": "#/$defs/lines"
+        },
+        "terms_notice": {
+          "description": "The terms lines of those providers (DEV-20.7)",
+          "$ref": "#/$defs/lines"
+        },
+        "state": {
+          "description": "A front only, on each service's entry: `ok`; `other_version`, routed but used by no flow; `unreachable`, the last refresh did not reach it and its routes answer `source_unavailable`",
+          "enum": ["ok", "other_version", "unreachable"]
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "schema": "nogat-server/1",
+      "services": [
+        {
+          "tool": "obserwator",
+          "version": "3.6.0",
+          "api": {"1": "../v1"},
+          "capabilities": ["stations", "current", "series", "hec-table"],
+          "ogcapi": "../../ogcapi/",
+          "instance": {"title": "Obserwator", "featured_provider": "imgw"},
+          "attribution": [
+            "Źródłem pochodzenia danych jest Instytut Meteorologii i Gospodarki Wodnej – Państwowy Instytut Badawczy"
+          ],
+          "terms_notice": [
+            "Regulamin danych IMGW-PIB: https://danepubliczne.imgw.pl/regulations"
+          ]
+        }
+      ]
+    },
+    {
+      "schema": "nogat-server/1",
+      "release_set": "v0.3.0",
+      "flows": ["point-design-hydrograph"],
+      "services": [
+        {
+          "tool": "obserwator",
+          "version": "3.6.0",
+          "api": {"1": "../v1"},
+          "capabilities": ["stations", "current", "series"],
+          "ogcapi": "../../ogcapi/",
+          "gui": "../../",
+          "terms": {"url": "../../terms.html", "version": "1.1"},
+          "state": "ok"
+        },
+        {
+          "tool": "hydrograf",
+          "version": "0.7.0",
+          "api": {"1": "https://hydrograf.example.org/api/v1"},
+          "capabilities": ["watershed", "hydrograph"],
+          "gui": "https://hydrograf.example.org/",
+          "terms": {"url": "https://hydrograf.example.org/terms.html", "version": "1.1"},
+          "state": "other_version"
+        },
+        {
+          "tool": "hydrolog",
+          "version": "0.10.0",
+          "api": {
+            "1": "https://hydrolog.example.org/api/v1",
+            "2": "https://hydrolog.example.org/api/v2"
+          },
+          "capabilities": ["analyses"],
+          "gui": "https://hydrolog.example.org/",
+          "state": "unreachable"
+        },
+        {
+          "tool": "latarnik",
+          "version": "0.1.0",
+          "api": {"1": "https://latarnik.example.org/api/v1"},
+          "capabilities": ["jobs", "flows"],
+          "ogcapi": "https://latarnik.example.org/ogcapi/"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+# Line endings (DEV-14.1): LF in the repository and in every working copy.
+* text=auto eol=lf
+
+# Byte-exact files keep their bytes: fixtures that tests read or compare byte for byte.
+tests/fixtures/** -text
