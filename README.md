@@ -16,7 +16,7 @@ Prerequisites: Git and [uv](https://docs.astral.sh/uv/getting-started/installati
 
 ```sh
 uv venv .venv
-uv pip install "tuga @ git+https://github.com/Daldek/Tuga.git@develop"
+uv pip install "tuga @ git+https://github.com/Daldek/Tuga.git@v0.1.0"
 # with the client: "tuga[client] @ git+…"
 .venv/bin/python -c "import tuga; print(tuga.__version__)"
 ```
@@ -25,7 +25,7 @@ uv pip install "tuga @ git+https://github.com/Daldek/Tuga.git@develop"
 
 1. Install the package as above.
 2. Read in the [usage guide](https://github.com/Daldek/Tuga/blob/main/docs/USAGE.md) how a server takes the layer.
-3. Follow the [changelog](https://github.com/Daldek/Tuga/blob/main/CHANGELOG.md) for the first release.
+3. Read in the [changelog](https://github.com/Daldek/Tuga/blob/main/CHANGELOG.md) what each release changes.
 
 ## More
 
