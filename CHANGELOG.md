@@ -21,7 +21,10 @@ All notable changes to Tuga. The format follows
   start, as does a missing file with `client_keys(required=True)`. `credential_source`
   tells where a credential comes from (Nogat DEV-18.6).
 - `RateLimiter`, the layer's count of requests in a window, for a server with a limit of
-  its own for some of its requests.
+  its own for some of its requests. A client, which may be an address, leaves the memory
+  when the window of its last request ends, also while no other request comes.
+- `Layer(is_limited=…)`: which requests count under `request_limit`, for a server with a
+  page of many files.
 - `Layer(trusted_proxies=…)`: the client's address, the scheme and the prefix from
   `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Prefix` of a trusted proxy;
   with a key file the last two from an authenticated request, and no address (Nogat

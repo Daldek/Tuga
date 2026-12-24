@@ -211,6 +211,9 @@ class Layer:
         with `Caller.run_refused`.
     request_limit, request_window : int, float, optional
         Requests of one client in so many seconds.
+    is_limited : callable, optional
+        Whether a request counts under ``request_limit``, from its method and its path;
+        by default each does. A server with a page of many files leaves those out.
     job_limit : int, optional
         Active jobs of one client.
     trusted_proxies : str or iterable of str, optional
@@ -255,6 +258,7 @@ class Layer:
         is_keyed_run: Callable[[str, str], bool] = lambda method, path: False,
         request_limit: int = 300,
         request_window: float = 60,
+        is_limited: Callable[[str, str], bool] = lambda method, path: True,
         job_limit: int = 2,
         trusted_proxies: str | Iterable[str] = "127.0.0.1",
         proxy_prefix: bool = False,
@@ -268,6 +272,7 @@ class Layer:
         self._run_key = run_key.encode() if run_key else None
         self._is_keyed_run = is_keyed_run
         self._rate = RateLimiter(request_limit, request_window)
+        self._is_limited = is_limited
         self._jobs = JobLimiter(job_limit)
         self._proxies = TrustedProxies(trusted_proxies)
         self._prefixed = proxy_prefix or clients is not None
@@ -359,7 +364,8 @@ class Layer:
         unread = self._guard.unread(scope)
         if unread is not None:
             return unread
-        wait = self._rate.wait(client)
+        method = _method(scope)
+        wait = self._rate.wait(client) if self._is_limited(method, path) else 0
         if wait:
             limit, window = self._rate.limit, f"{self._rate.window:g}"
             return problem(
@@ -375,7 +381,7 @@ class Layer:
             )
         front = self._clients is not None
         dropped = {b"authorization", b"x-api-key"} if front else set()
-        run_checked = self._is_keyed_run(_method(scope), path)
+        run_checked = self._is_keyed_run(method, path)
         if run_checked:
             refusal = self._run_refused(scope)
             if refusal is not None:

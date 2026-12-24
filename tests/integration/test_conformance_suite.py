@@ -163,16 +163,9 @@ def test_a_server_that_conforms_passes_every_case() -> None:
 def _wrapped(around: Callable[[App, Any, Any, Any], Any]) -> Server:
     """Return a server whose apps are called through `around`."""
     toy = Toy()
-
-    def wrap(app: App) -> App:
-        async def wrapped(scope: Any, receive: Any, send: Any) -> None:
-            if scope["type"] == "lifespan":
-                raise ValueError("no lifespan")
-            await around(app, scope, receive, send)
-
-        return wrapped
-
-    return _server(app=wrap(_layer(toy)), local=wrap(_layer(toy, front=False)))
+    return _server(
+        app=_wrap(_layer(toy), around), local=_wrap(_layer(toy, front=False), around)
+    )
 
 
 def _header(scope: Any, name: bytes) -> bytes | None:
@@ -256,6 +249,46 @@ async def _any_body(app: App, scope: Any, receive: Any, send: Any) -> None:
     await app({**scope, "headers": headers}, receive, send)
 
 
+def _answers(path: str, method: str, change: Callable[[Any], Any]) -> Any:
+    """Change what the apps answer to one request: its status or its JSON body."""
+
+    async def around(app: App, scope: Any, receive: Any, send: Any) -> None:
+        async def sent(message: Any) -> None:
+            if (scope["path"], scope["method"]) == (path, method):
+                message = change(message)
+            await send(message)
+
+        await app(scope, receive, sent)
+
+    return around
+
+
+def _wrap(app: App, around: Any) -> App:
+    async def wrapped(scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "lifespan":
+            raise ValueError("no lifespan")
+        await around(app, scope, receive, send)
+
+    return wrapped
+
+
+def _of_version(version: str | None) -> Callable[[Any], Any]:
+    def change(message: Any) -> Any:
+        if message.get("body"):
+            body = {**json.loads(message["body"]), "version": version}
+            body = {name: value for name, value in body.items() if value is not None}
+            return {**message, "body": json.dumps(body).encode()}
+        # the body's length changes
+        headers = [h for h in message.get("headers", []) if h[0] != b"content-length"]
+        return {**message, "headers": headers} if "headers" in message else message
+
+    return change
+
+
+def _works(message: Any) -> Any:
+    return {**message, "status": 200} if "status" in message else message
+
+
 def _counted_health() -> Any:
     asked = 0
 
@@ -275,14 +308,14 @@ BROKEN: dict[str, tuple[Callable[[], Server], set[str]]] = {
     "server_document": (
         lambda: _server(
             settings={
-                "service": Service(tool="gamma", version="1", capabilities=("A B",))
+                "service": Service(tool="gamma", version="1.2.3", capabilities=("A B",))
             }
         ),
         set(),
     ),
     "server_names_no_gui": (
         lambda: _server(
-            settings={"service": Service(tool="gamma", version="1", gui="../../")}
+            settings={"service": Service(tool="gamma", version="1.2.3", gui="../../")}
         ),
         set(),
     ),
@@ -291,7 +324,7 @@ BROKEN: dict[str, tuple[Callable[[], Server], set[str]]] = {
     "health": (lambda: _wrapped(_stored_health), set()),
     "health_failed": (lambda: _server(failing=_layer(Toy())), set()),
     "key_missing": (lambda: _wrapped(_open_admin), set()),
-    "key_wrong": (lambda: _wrapped(_any_key), set()),
+    "key_wrong": (lambda: _wrapped(_any_key), {"request_limit"}),
     "key_rotation": (
         lambda: _server(app=_layer(Toy(), keys=(OLD,))),
         {"request_limit"},
@@ -328,6 +361,74 @@ def test_a_broken_server_fails_the_case_of_its_rule(case: str) -> None:
     report = run(make())
     assert case in report.failed, str(report)
     assert set(report.failed) <= {case, *also}, str(report)
+
+
+_FAILING: dict[str, Any] = {"checks": {"store_unavailable": lambda: False}}
+SUBTLE: dict[str, tuple[str, Callable[[], Server], str]] = {
+    "another version of the app with a key file": (
+        "health",
+        lambda: _server(
+            app=_wrap(_layer(Toy()), _answers("/health", "GET", _of_version("9")))
+        ),
+        "of the app with a key file has the version '9', not '1.2.3'",
+    ),
+    "another version of the app without one": (
+        "health",
+        lambda: _server(
+            local=_wrap(
+                _layer(Toy(), front=False), _answers("/health", "GET", _of_version("9"))
+            )
+        ),
+        "of the app with no key file has the version '9', not '1.2.3'",
+    ),
+    "a failure without a version": (
+        "health_failed",
+        lambda: _server(
+            failing=_wrap(
+                _layer(Toy(), **_FAILING), _answers("/health", "GET", _of_version(None))
+            )
+        ),
+        "a failed /health has the version None",
+    ),
+    "a failure that HEAD hides": (
+        "health_failed",
+        lambda: _server(
+            failing=_wrap(
+                _layer(Toy(), **_FAILING), _answers("/health", "HEAD", _works)
+            )
+        ),
+        "HEAD /health answers 200",
+    ),
+    "a lower limit of a client": (
+        "request_limit",
+        lambda: _server(app=_layer(Toy(), request_limit=50)),
+        "requests, not 100",
+    ),
+    "a lower limit of an address": (
+        "forwarded_for",
+        lambda: _server(local=_layer(Toy(), front=False, request_limit=99)),
+        "an address is refused after 99 requests, not 100",
+    ),
+    "an API from the root": (
+        "server_document",
+        lambda: _server(
+            settings={
+                "service": Service(tool="gamma", version="1.2.3", api={"1": "/api/v1"})
+            }
+        ),
+        "its api '/api/v1' does not lead to /api/v1 behind a prefix",
+    ),
+}
+
+
+@pytest.mark.parametrize("fault", SUBTLE)
+def test_a_fault_of_one_app_or_method_is_found(fault: str) -> None:
+    case, make, told = SUBTLE[fault]
+    report = run(make())
+    assert case in report.failed, str(report)
+    assert told in str(report)
+    if "lower limit" not in fault:  # a lower one also refuses the cases before
+        assert report.failed == (case,), str(report)
 
 
 def test_a_failure_is_told_with_its_rule() -> None:

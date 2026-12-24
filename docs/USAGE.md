@@ -98,8 +98,9 @@ with slot:  # gives the place back if the job does not start
 
 The job holds the slot: one that nothing refers to any more is given back.
 
-`request_limit` counts every request but `/health`. A server that also limits some of them
-apart, such as its plans, keeps a `RateLimiter` for them for its whole life:
+`request_limit` counts every request but `/health`; `is_limited`, given a method and a path,
+leaves out those it is false for, such as the files of a page. A server that also limits
+some requests apart, such as its plans, keeps a `RateLimiter` for them for its whole life:
 
 ```python
 from tuga import RateLimiter, caller, problem
@@ -115,8 +116,9 @@ if wait:
 ```
 
 It knows a client by what it is given: `caller(scope).client` is the one the layer counts,
-a key, an IPv4 address or an IPv6 /64 network. At most 20 000 clients are in memory
-(`most`); beyond them the one seen last longest ago is forgotten.
+a key, an IPv4 address or an IPv6 /64 network. A client is forgotten when the window of its
+last request ends, also on a server that nobody asks anything more; at most 20 000 are in
+memory (`most`), and beyond them the one seen last longest ago is forgotten.
 
 An answer of `problem` is English, or Polish for `Accept-Language: pl`: give its
 `message` and `hint` as `{"en": …, "pl": …}`.
@@ -344,6 +346,8 @@ def test_the_server_keeps_agi_6(tmp_path):
 - What the server lacks (no `job`, no `ogcapi`, no `local`) is reported as skipped. A
   rule that does not hold for it yet is left out by name:
   `skip={"page_routes": "until 4.0"}`; the report repeats the reason.
+- `request_limit` is the one the apps are made with: a higher one fails, and a lower one
+  too, on the app with a key file as far as the suite can count its own requests.
 - `logs` names a directory of the server's own log files, searched for the keys beside
   the records of `logging`.
 

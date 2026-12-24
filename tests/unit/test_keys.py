@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import platformdirs
@@ -182,7 +183,7 @@ def test_a_file_open_to_others_stops_the_start(tmp_path: Path, mode: int) -> Non
 
 
 @pytest.mark.skipif(
-    os.name != "posix" or os.geteuid() == 0, reason="needs POSIX modes that bind"
+    sys.platform == "win32" or os.geteuid() == 0, reason="needs POSIX modes that bind"
 )
 def test_a_directory_that_refuses_is_no_missing_file(tmp_path: Path) -> None:
     keys = _file(tmp_path / "keys" / "gamma-front.key", f"latarnik {FRONT}\n").parent

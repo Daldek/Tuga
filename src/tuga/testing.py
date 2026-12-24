@@ -192,6 +192,7 @@ class _Suite:
     server: Server
     records: _Records
     peers: int = 0
+    sent: int = 0  # requests of the client to the app, all that its limit may count
     keyed: tuple[Route, ...] = ()
 
     async def ask(
@@ -213,6 +214,8 @@ class _Suite:
         transport = httpx.ASGITransport(app or self.server.app, client=(peer, 4711))
         address = Address("suite", "suite", f"http://{_HOST if key else _LOCAL}")
         client = ServiceClient("suite", address, key=key, transport=transport)
+        if app is None and key in self.server.keys and path != "/health":
+            self.sent += 1
         return await client.request(
             method, path, headers=headers or {}, json=body, content=content
         )
@@ -393,6 +396,10 @@ async def _server_document(suite: _Suite) -> None:
     wrong = [f"{e.json_path}: {e.message}" for e in validator.iter_errors(document)]
     _that(not wrong, f"it is no nogat-server/1: {'; '.join(wrong[:3])}")
     _that(len(document["services"]) == 1, "it has more than the server's own entry")
+    for major, base in document["services"][0]["api"].items():
+        there = urljoin("http://h/p/api/v1/server", base).rstrip("/")
+        leads = there == f"http://h/p/api/v{major}"
+        _that(leads, f"its api {base!r} does not lead to /api/v{major} behind a prefix")
 
 
 async def _server_names_no_gui(suite: _Suite) -> None:
@@ -425,31 +432,46 @@ async def _unknown_path(suite: _Suite) -> None:
 
 async def _health(suite: _Suite) -> None:
     """AGI-6.11: open to all, never stored, with the server's version."""
-    apps = [suite.server.app, *([suite.server.local] if suite.server.local else [])]
-    for app in apps:
+    known = await _version(suite)
+    apps = {"a": suite.server.app, "no": suite.server.local}
+    for keys, app in apps.items():
+        if app is None:
+            continue
         for method in ("GET", "HEAD"):
             answer = await suite.ask(method, "/health", app=app)
-            what = f"{method} /health without a key"
+            what = f"{method} /health without a key of the app with {keys} key file"
             _that(answer.status == 200, f"{what} answers {answer.status}")
             stored = answer.header("cache-control")
             _that(stored == "no-store", f"{what} has Cache-Control {stored}")
             if method == "GET":
                 body = _json(answer, what)
                 _that(body.get("status") == "ok", f"its status is {body.get('status')}")
-                _that(body.get("version"), "it names no version")
+                _of_version(body, known, what)
+
+
+async def _version(suite: _Suite) -> str:
+    """Return the version the server's own entry names."""
     entry = _json(await suite.front("GET", "/api/v1/server"), "/api/v1/server")
-    known = entry["services"][0]["version"]
-    _that(body["version"] == known, f"its version is not {known} of /api/v1/server")
+    return str(entry["services"][0]["version"])
+
+
+def _of_version(body: Mapping[str, Any], known: str, what: str) -> None:
+    told = body.get("version")
+    _that(told == known, f"{what} has the version {told!r}, not {known!r} of its entry")
 
 
 async def _health_failed(suite: _Suite) -> None:
     """AGI-6.11: ``503`` and a reason while a dependency of the server fails."""
     if suite.server.failing is None:
         raise _Skipped("the server owns no dependency that can fail (`failing`)")
-    answer = await suite.ask("GET", "/health", app=suite.server.failing)
-    _that(answer.status == 503, f"it answers {answer.status}")
-    _that(answer.header("cache-control") == "no-store", "it may be stored")
+    known = await _version(suite)
+    for method in ("HEAD", "GET"):
+        answer = await suite.ask(method, "/health", app=suite.server.failing)
+        _that(answer.status == 503, f"{method} /health answers {answer.status}")
+        stored = answer.header("cache-control") != "no-store"
+        _that(not stored, f"{method} /health may be stored")
     body = _json(answer, "/health")
+    _of_version(body, known, "a failed /health")
     _that(body.get("status") == "failed", f"its status is {body.get('status')}")
     reason = body.get("reason")
     named = isinstance(reason, str) and re.fullmatch(r"[a-z][a-z0-9_]*", reason)
@@ -675,16 +697,23 @@ async def _content_type(suite: _Suite) -> None:
 
 async def _request_limit(suite: _Suite) -> None:
     """AGI-6.9: a client is its key, whatever address it says it has."""
-    await _limited(suite, "a client", key=suite.server.keys[1])
+    before = suite.sent  # both keys are one client's, whose limit the cases above used
+    await _limited(suite, "a client", before, key=suite.server.keys[1])
 
 
 async def _forwarded_for(suite: _Suite) -> None:
     """AGI-6.9: a forged address gives nobody another limit."""
-    await _limited(suite, "an address", app=suite.local, peer="203.0.113.5")
+    await _limited(suite, "an address", 0, app=suite.local, peer="203.0.113.5")
 
 
-async def _limited(suite: _Suite, who: str, **asked: Any) -> None:
-    for number in range(suite.server.request_limit + 1):
+async def _limited(suite: _Suite, who: str, before: int, **asked: Any) -> None:
+    """Send requests until one is refused: not above the limit, and not under it.
+
+    `before` is how many the client may have had counted, of which some were refused
+    uncounted: a limit that is lower than the server's by more than those is found.
+    """
+    limit = suite.server.request_limit
+    for number in range(limit + 1):
         forged = {"X-Forwarded-For": f"192.0.2.{number % 250 + 1}"}
         path = "/api/v1/server"
         answer = await suite.ask("GET", path, headers=forged, **asked)
@@ -692,8 +721,10 @@ async def _limited(suite: _Suite, who: str, **asked: Any) -> None:
             _problem(answer, 429, "rate_limited", "a request over the limit")
             wait = answer.header("retry-after") or ""
             _that(wait.isdecimal() and int(wait) > 0, f"its Retry-After is {wait!r}")
+            most = before + number
+            _that(most >= limit, f"{who} is refused after {most} requests, not {limit}")
             return
-    raise _Failed(f"{who} sent {suite.server.request_limit + 1} requests unlimited")
+    raise _Failed(f"{who} sent {limit + 1} requests unlimited")
 
 
 async def _health_unlimited(suite: _Suite) -> None:

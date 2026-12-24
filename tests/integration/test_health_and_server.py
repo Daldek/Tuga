@@ -188,7 +188,7 @@ def test_a_server_describes_itself() -> None:
             {
                 "tool": "gamma",
                 "version": "1.2.3",
-                "api": {"1": "/api/v1"},
+                "api": {"1": "../v1"},
                 "capabilities": ["series"],
             }
         ],

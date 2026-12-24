@@ -41,7 +41,9 @@ class Service:
     version : str
         The version of its package.
     api : Mapping, optional
-        Each major of the API it serves and its base.
+        Each major of the API it serves and its base, relative to the address of the
+        document (``../v1``, the default) so that it reads behind any prefix; absolute
+        for a service on another host.
     capabilities : sequence of str, optional
         What it serves, in its own words.
     ogcapi, gui : str, optional
@@ -56,7 +58,7 @@ class Service:
 
     tool: str
     version: str
-    api: Mapping[str, str] = field(default_factory=lambda: {"1": "/api/v1"})
+    api: Mapping[str, str] = field(default_factory=lambda: {"1": "../v1"})
     capabilities: Sequence[str] = ()
     ogcapi: str | None = None
     gui: str | None = None

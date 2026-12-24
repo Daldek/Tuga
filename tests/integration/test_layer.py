@@ -237,6 +237,18 @@ def test_a_servers_own_limit_counts_the_layers_client() -> None:
     assert 599 <= waits[1] <= 600
 
 
+def test_a_request_the_server_leaves_out_is_not_limited() -> None:
+    layer = layer_of(
+        App(),
+        clients=CLIENTS,
+        request_limit=2,
+        is_limited=lambda method, path: path.startswith("/api/v1/"),
+    )
+    paths = ["/page.js", "/api/v1/server", "/api/v1/server", "/api/v1/server"]
+    answered = [ask(layer, path, key=OLD)[0] for path in [*paths, "/page.js"]]
+    assert answered == [200, 200, 200, 429, 200]
+
+
 def test_an_ipv4_address_an_ipv6_socket_gives_counts_as_itself() -> None:
     layer = layer_of(App(), request_limit=1)
     addresses = ["::ffff:192.0.2.1", "192.0.2.1", "::ffff:192.0.2.2"]
