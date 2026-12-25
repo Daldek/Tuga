@@ -18,7 +18,8 @@ A name kept for a time after a renaming (AGI-3.20) is in ``cli.json`` with
 ``deprecated`` and ``replaced_by``. The declaration of an option says which of its
 flags are old by an attribute ``old_names`` on the argparse action or on Typer's
 ``OptionInfo``, ``{"--bbox-crs": "--crs"}``; old commands are the argument
-``old_commands``, ``{"store entries": "store list"}``.
+``old_commands``, ``{"store entries": "store list"}``. The argument ``removed_in`` is
+the release that removes them all, which Nogat's checker compares with the version.
 
 ``write_interface`` accepts the nine member names, split between the documents
 available and the absent members' nonempty reasons. Nogat validates the
@@ -203,11 +204,12 @@ def _tree(
     program: str,
     commands: list[dict[str, Any]],
     old_commands: Mapping[str, str] | None,
+    removed_in: str | None,
 ) -> dict[str, Any]:
     """Return one program's ``cli.json``, its old commands marked.
 
     An old command that the tree lacks, one taken before the parser, has an entry
-    without options.
+    without options. Each old name has ``removed_in``, where it is given.
     """
     old_commands = old_commands or {}
     names = {command["name"] for command in commands}
@@ -216,6 +218,10 @@ def _tree(
         if command["name"] in old_commands:
             command["deprecated"] = True
             command["replaced_by"] = old_commands[command["name"]]
+        if removed_in is not None:
+            for entry in (command, *command["options"]):
+                if entry.get("deprecated"):
+                    entry["removed_in"] = removed_in
     commands.sort(key=lambda x: x["name"])
     return {
         "schema": f"{project}-cli/1",
@@ -229,11 +235,13 @@ def read_argparse(
     *,
     program: str | None = None,
     old_commands: Mapping[str, str] | None = None,
+    removed_in: str | None = None,
 ) -> dict[str, Any]:
     """Read every argparse parser node, including root, admin and lifecycle.
 
     ``program`` overrides ``parser.prog`` when the latter has an unstable path.
-    ``old_commands`` maps each command kept under an old name to the new one.
+    ``old_commands`` maps each command kept under an old name to the new one;
+    ``removed_in`` is the release that removes the old names.
     Parent options are included on every executable descendant, once where a
     descendant defines one again (its definition holds). Aliases in a
     subparser's choices are each included as an invocable command name.
@@ -261,7 +269,7 @@ def read_argparse(
                     visit(child, (*parts, name), options)
 
     visit(parser, (), [])
-    return _tree(project, executable, commands, old_commands)
+    return _tree(project, executable, commands, old_commands, removed_in)
 
 
 def _typer_options(callback: Callable[..., Any] | None) -> list[dict[str, Any]]:
@@ -344,13 +352,14 @@ def read_typer(
     *,
     program: str,
     old_commands: Mapping[str, str] | None = None,
+    removed_in: str | None = None,
 ) -> dict[str, Any]:
     """Read a Typer tree including callbacks, nested groups and all commands.
 
     A single Typer command without a callback is the bare executable. Typer's
     registration objects provide the callbacks/metadata; no help output is
     parsed, so the reader does not depend on console width or locale.
-    ``old_commands`` is ``read_argparse``'s.
+    ``old_commands`` and ``removed_in`` are ``read_argparse``'s.
     """
     commands: list[dict[str, Any]] = []
     single = (
@@ -389,7 +398,7 @@ def read_typer(
             visit(group.typer_instance, (*parts, group.name), options)
 
     visit(app, (), [])
-    return _tree(project, program, commands, old_commands)
+    return _tree(project, program, commands, old_commands, removed_in)
 
 
 def read_cli(
@@ -398,10 +407,12 @@ def read_cli(
     argparse_programs: Mapping[str, argparse.ArgumentParser] | None = None,
     typer_programs: Mapping[str, Any] | None = None,
     old_commands: Mapping[str, Mapping[str, str]] | None = None,
+    removed_in: str | None = None,
 ) -> dict[str, Any]:
     """Collect separate executable trees into one project's own ``cli.json``.
 
-    ``old_commands`` holds ``read_argparse``'s argument by the program's name.
+    ``old_commands`` holds ``read_argparse``'s argument by the program's name;
+    ``removed_in`` is one for the project.
     """
     old_commands = old_commands or {}
     argparse_programs = argparse_programs or {}
@@ -411,13 +422,21 @@ def read_cli(
         raise ValueError(f"CLI program registered twice: {sorted(overlap)}")
     programs = [
         read_argparse(
-            parser, project, program=name, old_commands=old_commands.get(name)
+            parser,
+            project,
+            program=name,
+            old_commands=old_commands.get(name),
+            removed_in=removed_in,
         )["programs"][0]
         for name, parser in argparse_programs.items()
     ] + [
-        read_typer(app, project, program=name, old_commands=old_commands.get(name))[
-            "programs"
-        ][0]
+        read_typer(
+            app,
+            project,
+            program=name,
+            old_commands=old_commands.get(name),
+            removed_in=removed_in,
+        )["programs"][0]
         for name, app in typer_programs.items()
     ]
     return {
