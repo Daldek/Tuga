@@ -61,16 +61,28 @@ def test_an_idle_client_is_forgotten() -> None:
 def test_an_idle_client_is_forgotten_without_another_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(_limits, "_SWEEP_S", 0.01)
-    rate = RateLimiter(5, 0.2)
+    monkeypatch.setattr(_limits, "_SWEEP_S", 0.01)  # how often the thread looks
+    clock = Clock()
+    rate = RateLimiter(5, 0.01, clock)
+
+    def left(expected: set[str]) -> bool:
+        """Wait for the thread to leave these clients, however slow the machine is."""
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            with rate._lock:
+                if set(rate._times) == expected:
+                    return True
+            time.sleep(0.01)
+        return False
+
     rate.wait("first")
-    time.sleep(0.1)
-    rate.wait("second")  # its window ends after the first sweep
-    assert set(rate._times) == {"first", "second"}
-    end = time.monotonic() + 10
-    while rate._times and time.monotonic() < end:
-        time.sleep(0.01)
-    assert not rate._times
+    clock.now = 0.005
+    rate.wait("second")  # its window ends after the first's
+    assert left({"first", "second"})
+    clock.now = 0.012
+    assert left({"second"})
+    clock.now = 1
+    assert left(set())
     assert rate._sweeper is None  # no thread is left without a client
 
 
