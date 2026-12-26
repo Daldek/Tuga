@@ -16,7 +16,7 @@ Prerequisites: Git and [uv](https://docs.astral.sh/uv/getting-started/installati
 
 ```sh
 uv venv .venv
-uv pip install "tuga @ git+https://github.com/Daldek/Tuga.git@v0.1.0"
+uv pip install "tuga @ git+https://github.com/Daldek/Tuga.git@v0.1.1"
 # with the client: "tuga[client] @ git+…"
 .venv/bin/python -c "import tuga; print(tuga.__version__)"
 ```

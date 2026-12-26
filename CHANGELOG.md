@@ -4,6 +4,20 @@ All notable changes to Tuga. The format follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-26
+
+No server and no client answers otherwise than with 0.1.0.
+
+### Changed
+
+- The copies of Nogat's files are those of standard 1.14; the error registry has the same codes.
+- A test pins that a document reaches the caller as the service wrote it, under the former and
+  the present names of its fields (Nogat DAT-1.1).
+
+### Fixed
+
+- The test of the memory of idle clients runs on its own clock; it failed on a slow machine.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added
